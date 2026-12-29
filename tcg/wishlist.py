@@ -2,6 +2,7 @@
 import json
 import os
 import time
+from contextlib import nullcontext
 from datetime import datetime
 
 from tcg.config import (
@@ -13,6 +14,7 @@ from tcg.config import (
 )
 from tcg_tracker.core import parse_collection_line
 from tcg_tracker.exchange import convert_card
+from tcg_tracker.files import durable_write
 from tcg_tracker.pricing import fetch_entry, price_to_float
 
 
@@ -81,34 +83,65 @@ def _price_label(operator, target):
     return f"{operator} {target:.2f}"
 
 
+def _load_alerted():
+    if not os.path.exists(WISHLIST_ALERTED_FILE):
+        return {}
+    try:
+        with open(WISHLIST_ALERTED_FILE) as f:
+            return json.load(f)
+    except (OSError, json.JSONDecodeError) as e:
+        print(f"Warning: could not read {WISHLIST_ALERTED_FILE}: {e}")
+        return {}
+
+
+def _read_entries():
+    if not os.path.exists(WISHLIST_FILE):
+        return []
+    with open(WISHLIST_FILE, encoding='utf-8') as f:
+        return [entry for entry in (parse_wishlist_entry(line) for line in f) if entry]
+
+
+def _current_items(cache_items):
+    """Drop targets removed while fetching and apply any edited ones."""
+    current = {(entry['game'], entry['card_line']): entry for entry in _read_entries()}
+    items = []
+    for item in cache_items:
+        entry = current.get((item['game'], item['card_line']))
+        if entry is None:
+            continue
+        target, op, price = entry['target_price'], entry['operator'], item['current_price']
+        items.append({
+            **item,
+            'target_price': target,
+            'target_label': _price_label(op, target),
+            'operator': op,
+            'is_deal': price is not None and is_deal(price, op, target),
+        })
+    return items
+
+
 def _save_wishlist_cache(items):
     payload = {
         'last_updated': datetime.now().strftime('%Y-%m-%d'),
         'items': items,
     }
     try:
-        with open(WISHLIST_CACHE_FILE, 'w', encoding='utf-8') as f:
-            json.dump(payload, f, indent=2)
+        durable_write(WISHLIST_CACHE_FILE, json.dumps(payload, indent=2).encode('utf-8'))
         print(f"Updated {WISHLIST_CACHE_FILE}")
     except OSError as e:
         print(f"Error saving wishlist cache: {e}")
 
 
-def process_wishlist(rates=None, rate_stale=False):
-    """Fetch prices for all wishlist entries, return list of deal dicts."""
+def process_wishlist(rates=None, rate_stale=False, lock=nullcontext):
+    """Fetch prices for all wishlist entries, return list of deal dicts.
+
+    lock is held while the result is merged into the files, not while fetching.
+    """
     if not os.path.exists(WISHLIST_FILE):
         return []
 
-    alerted = {}
-    if os.path.exists(WISHLIST_ALERTED_FILE):
-        try:
-            with open(WISHLIST_ALERTED_FILE) as f:
-                alerted = json.load(f)
-        except (OSError, json.JSONDecodeError) as e:
-            print(f"Warning: could not read {WISHLIST_ALERTED_FILE}: {e}")
-
-    with open(WISHLIST_FILE, encoding='utf-8') as f:
-        entries = [entry for entry in (parse_wishlist_entry(line) for line in f) if entry]
+    alerted = _load_alerted()
+    entries = _read_entries()
 
     if not entries:
         return []
@@ -117,7 +150,7 @@ def process_wishlist(rates=None, rate_stale=False):
     today = datetime.now().strftime('%Y-%m-%d')
     wishlist_items = []
     cache_items = []
-    new_alerted = dict(alerted)
+    new_alerts = {}
 
     for entry in entries:
         try:
@@ -187,14 +220,14 @@ def process_wishlist(rates=None, rate_stale=False):
             'needs_alert': should_send_alert(card_key, alerted) if deal else False,
         })
         if deal:
-            new_alerted[card_key] = today
+            new_alerts[card_key] = today
         time.sleep(REQUEST_DELAY)
 
-    _save_wishlist_cache(cache_items)
-
-    try:
-        with open(WISHLIST_ALERTED_FILE, 'w') as f:
-            json.dump(new_alerted, f, indent=2)
-    except OSError as e:
-        print(f"Error saving wishlist alert log: {e}")
+    with lock():
+        _save_wishlist_cache(_current_items(cache_items))
+        try:
+            merged = {**_load_alerted(), **new_alerts}
+            durable_write(WISHLIST_ALERTED_FILE, json.dumps(merged, indent=2).encode('utf-8'))
+        except OSError as e:
+            print(f"Error saving wishlist alert log: {e}")
     return wishlist_items

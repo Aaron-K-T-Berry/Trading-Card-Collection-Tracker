@@ -72,6 +72,7 @@ def refresh_collection(store, today=None, progress=None):
     cards = []
     failures = []
 
+    # Fetching takes minutes, so it runs unlocked and is merged into current data below.
     for index, entry in enumerate(entries):
         identity = card_identity(entry.game, entry.raw_line)
         try:
@@ -100,6 +101,18 @@ def refresh_collection(store, today=None, progress=None):
         if index < len(entries) - 1:
             time.sleep(REQUEST_DELAY_SECONDS)
 
+    fetched = {card_identity(entry.game, entry.raw_line): card for entry, card in zip(entries, cards, strict=True)}
+    with store.transaction():
+        return _publish_collection(store, refresh_day, fetched, failures, rate_stale)
+
+
+def _publish_collection(store, refresh_day, fetched, failures, rate_stale):
+    """Apply fetched prices to the collection as it is now, not as it was before fetching."""
+    entries = store.read_entries()
+    identities = [card_identity(entry.game, entry.raw_line) for entry in entries]
+    current_cards = store.load_state()["cards"]
+    cards = [fetched.get(identity, card) for identity, card in zip(identities, current_cards, strict=True)]
+    failures = [failure for failure in failures if failure["card_id"] in identities]
     total_value = sum(
         card.get("value") or 0
         for card in cards
@@ -200,10 +213,29 @@ def refresh_wishlist(store, today=None, progress=None):
         if index < len(previous_items) - 1:
             time.sleep(REQUEST_DELAY_SECONDS)
 
-    if previous_items:
-        store.save_wishlist_cache(cache_items, today=refresh_day)
-    current_items = store.read_wishlist(limit=0)
-    notifications = store.record_deal_notifications(previous_items, current_items)
+    with store.transaction():
+        # Targets may have been edited or removed while prices were being fetched.
+        before = store.read_wishlist(limit=0)
+        if before:
+            current = {item["wishlist_id"]: item for item in before}
+            merged = []
+            for item in cache_items:
+                latest = current.get(item["wishlist_id"])
+                if latest is None:
+                    continue
+                operator, target = store.wishlist_target(latest["raw_line"])
+                item.update(
+                    {
+                        "operator": operator,
+                        "target_price": target,
+                        "target_label": "" if target is None else f"{operator} {target:.2f}",
+                        "is_deal": target_is_met(item["current_price"], operator, target),
+                    }
+                )
+                merged.append(item)
+            store.save_wishlist_cache(merged, today=refresh_day)
+        current_items = store.read_wishlist(limit=0)
+        notifications = store.record_deal_notifications(before, current_items)
     return {"items": current_items, "failures": failures, "notifications": notifications}
 
 

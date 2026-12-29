@@ -34,3 +34,6 @@ backups/
 /aud_last_run_prices.json
 /aud_last_run_data.json
 /exchange_rates.json
+/.data.lock
+/.pending-write.json
+/.refresh.lock

@@ -53,6 +53,19 @@ class AppRouteTests(unittest.TestCase):
             "2x Lightning Bolt #150 (Foil) | 1.25\n",
         )
 
+    def test_sale_retry_and_return_api(self):
+        added = self.client.post("/api/add-card", json={"game": "MTG", "card_line": "Example #42", "buy_price": "2.50"}).get_json()
+        endpoint = f"/api/cards/{added['card_id']}/sell"
+        payload = {"quantity": 1, "unit_price": 8, "external_reference": "ref-1"}
+        sale = self.client.post(endpoint, json=payload)
+        repeat = self.client.post(endpoint, json=payload)
+        self.assertEqual(sale.status_code, 200)
+        self.assertEqual(repeat.get_json(), sale.get_json())
+        returned = self.client.post(f"/api/transactions/{sale.get_json()['transaction_id']}/return", json={"quantity": 1, "refund_amount": 8})
+        self.assertEqual(returned.status_code, 200)
+        self.assertEqual(returned.get_json()["type"], "refund")
+        self.assertEqual((self.data_dir / "mtg_cards.txt").read_text(), "Example #42 | 2.50\n")
+
     def test_add_card_rejects_duplicate_line(self):
         (self.data_dir / "ygo_cards.txt").write_text(
             "Dark Magician\n", encoding="utf-8"

@@ -19,6 +19,7 @@ from tcg.report import generate_html_report, write_excel
 from tcg.wishlist import process_wishlist
 from tcg_tracker.core import update_history
 from tcg_tracker.exchange import daily_rates
+from tcg_tracker.files import durable_write
 from tcg_tracker.storage import TrackerStore
 
 
@@ -35,8 +36,7 @@ def _load_json(path):
 
 def _save_json(path, data, indent=4):
     try:
-        with open(path, 'w') as f:
-            json.dump(data, f, indent=indent)
+        durable_write(path, json.dumps(data, indent=indent).encode('utf-8'))
         print(f"Updated {path}")
     except OSError as e:
         print(f"Error saving {path}: {e}")
@@ -127,15 +127,16 @@ def _run_locked(store, started_at):
         for item in all_data if item['price_str'] != 'N/A' and not item.get('stale')
     }
     failed_keys = all_attempted_keys - set(current_prices)
-    history_result = update_history(
-        store.history_path,
-        total_collection_value,
-        failed_cards=len(failed_keys),
-        total_cards=len(all_attempted_keys),
-        max_failure_rate=0.0,
-    )
-    if history_result.updated:
-        update_history_and_graph(total_collection_value)
+    with store.locked():
+        history_result = update_history(
+            store.history_path,
+            total_collection_value,
+            failed_cards=len(failed_keys),
+            total_cards=len(all_attempted_keys),
+            max_failure_rate=0.0,
+        )
+        if history_result.updated:
+            update_history_and_graph(total_collection_value)
 
     _save_scheduled_status(
         store,
@@ -146,14 +147,15 @@ def _run_locked(store, started_at):
         message="Refreshing scheduled wishlist",
         started_at=started_at,
     )
-    deals = process_wishlist(rates, rate_stale)
+    deals = process_wishlist(rates, rate_stale, lock=store.locked)
     send_deal_alert(deals)
 
     today = datetime.now().strftime('%Y-%m-%d')
     # Only count non-stale items as "current" prices so history reflects actual fetched data
     display_names = {item['card_key']: item['data']['name'] for item in all_data}
-    save_card_history(today, unit_prices(all_data))
-    card_history = load_card_history()
+    with store.locked():
+        save_card_history(today, unit_prices(all_data))
+        card_history = load_card_history()
     movers_data = compute_daily_movers(card_history, display_names)
     value_history = load_value_history()
     dollar_delta, pct_delta = compute_today_delta(value_history)
@@ -166,32 +168,36 @@ def _run_locked(store, started_at):
         gainers=gainers, losers=losers,
     )
 
-    # Persist caches — drop removed cards, keep last-known data for failed fetches
-    merged_prices = {k: v for k, v in last_run_prices.items() if k in all_attempted_keys}
-    merged_prices.update(current_prices)
-    _save_json(LAST_RUN_PRICES, merged_prices)
+    with store.locked():
+        # Persist caches — drop removed cards, keep last-known data for failed fetches
+        # Reload under the lock: the files may have changed (for example, a restore) while fetching.
+        merged_prices = {k: v for k, v in _load_json(LAST_RUN_PRICES).items() if k in all_attempted_keys}
+        merged_prices.update(current_prices)
+        _save_json(LAST_RUN_PRICES, merged_prices)
 
-    new_run_data = {
-        item['card_key']: {
-            'data': item['data'],
-            'quantity': item['quantity'],
-            'price_str': item['price_str'],
-            'profit_loss': item['profit_loss'],
-            'sort_val': item['sort_val'],
-            'is_foil': item['is_foil'],
-            'finish': item.get('finish'),
-            'condition': item.get('condition'),
-            'buy_price': item.get('buy_price'),
-            'card_key': item['card_key'],
+        new_run_data = {
+            item['card_key']: {
+                'data': item['data'],
+                'quantity': item['quantity'],
+                'price_str': item['price_str'],
+                'profit_loss': item['profit_loss'],
+                'sort_val': item['sort_val'],
+                'is_foil': item['is_foil'],
+                'finish': item.get('finish'),
+                'condition': item.get('condition'),
+                'buy_price': item.get('buy_price'),
+                'card_key': item['card_key'],
+            }
+            for item in all_data
+            if not item.get('stale') and item['sort_val'] > 0
         }
-        for item in all_data
-        if not item.get('stale') and item['sort_val'] > 0
-    }
-    merged_run_data = {k: v for k, v in last_run_data.items() if k in all_attempted_keys}
-    merged_run_data.update(new_run_data)
-    _save_json(LAST_RUN_DATA, merged_run_data, indent=2)
+        merged_run_data = {k: v for k, v in _load_json(LAST_RUN_DATA).items() if k in all_attempted_keys}
+        merged_run_data.update(new_run_data)
+        _save_json(LAST_RUN_DATA, merged_run_data, indent=2)
 
-    state = store.publish_scheduled_refresh(all_data, rate_stale=rate_stale)
+        state = store.publish_scheduled_refresh(
+            all_data, rate_stale=rate_stale, attempted_keys=all_attempted_keys
+        )
     completed_at = datetime.now(timezone.utc).isoformat(timespec='seconds')
     _save_scheduled_status(
         store,

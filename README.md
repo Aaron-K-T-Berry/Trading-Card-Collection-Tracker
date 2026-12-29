@@ -119,6 +119,17 @@ PriceCharting's terms allow personal use of its prices with a visible link. Do n
 
 Sales and purchases appear under **Data > Activity**. Realized and unrealized profit remain separate.
 
+Scripts can record sales and returns over HTTP:
+
+- `POST /api/cards/<card_id>/sell` takes `quantity`, `unit_price`, and optionally `fees`, `shipping`, `notes`, and `external_reference`. Repeating a reference for the same card returns the original sale without recording it again, so use a distinct reference for each card sold.
+- `POST /api/transactions/<transaction_id>/return` takes `quantity`, `refund_amount`, and optionally `notes`. It restores the card with its purchase price, even if its line was removed, and logs a refund. It has no repeat protection: after a lost response, check the transaction list before retrying.
+
+With a PIN set, these need the same unlocked session and security token as the web interface.
+
+### How data is protected
+
+The web app and the scheduled refresh take an operating-system lock on the data folder (`.data.lock`) while they change files. A change spanning several files is first written to `.pending-write.json`, so one interrupted by a crash or power cut is completed by the next process to use the folder. Keep the data folder on a local disk and run every writer on the same machine, because network shares may not honour the lock. Text editors do not take it: stop the app before editing data files by hand. On Windows, file contents are flushed to disk but folder entries cannot be, so protection against power loss is weaker there.
+
 ## Import And Backup
 
 The **Data > Import & Backup** view previews CSV rows before importing them. It recognizes common headings such as card name, product line, collector number, set code, quantity, printing, condition, price paid, grader, grade, cert number, and graded value. For comics, use `Comics` as the game and put the PriceCharting page in the name, as in `Amazing Spider-Man #300 (1988) # amazing-spider-man/amazing-spider-man-300-1988`.

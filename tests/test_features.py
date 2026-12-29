@@ -1,5 +1,6 @@
 import tempfile
 import unittest
+from unittest.mock import patch
 
 from tcg_tracker.analytics import card_trends, data_health, portfolio_breakdowns
 from tcg_tracker.importer import parse_collection_csv
@@ -37,6 +38,60 @@ class CollectionManagementTests(unittest.TestCase):
         self.assertEqual(sale["realized_profit"], 3.25)
         self.assertIn("2x Lightning Bolt #150", self.store.card_file("MTG").read_text())
         self.assertEqual(self.store.list_transactions()[0]["type"], "sale")
+
+    def test_repeated_sale_reference_records_one_sale(self):
+        card = self.store.add_card("MTG", "Example #42", 1, "foil", "2.50", "LP")
+        sale = self.store.sell_card(card["card_id"], 1, 8, external_reference="order-line-1")
+        repeated = self.store.sell_card(card["card_id"], 1, 8, external_reference="order-line-1")
+        self.assertEqual(sale, repeated)
+        self.assertEqual(self.store.read_entries(), [])
+        self.assertEqual(len([t for t in self.store.list_transactions(0) if t["type"] == "sale"]), 1)
+
+    def test_return_restores_removed_line_and_logs_refund(self):
+        card = self.store.add_card("MTG", "Example #42", 1, "foil", "2.50", "LP")
+        original = self.store.card_file("MTG").read_text()
+        sale = self.store.sell_card(card["card_id"], 1, 8, external_reference="order-line-1")
+        refund = self.store.return_sale(sale["transaction_id"], 1, 8)
+        self.assertEqual(self.store.card_file("MTG").read_text(), original)
+        self.assertEqual(refund["type"], "refund")
+        self.assertEqual(refund["refund_amount"], 8)
+        with self.assertRaises(ValueError):
+            self.store.return_sale(sale["transaction_id"], 1, 8)
+
+    def test_interrupted_sale_is_rolled_back_on_reopen(self):
+        card = self.store.add_card("MTG", "Example #42", 1, buy_price="2.50")
+        before = self.store.card_file("MTG").read_text()
+        with patch.object(self.store, "delete_card", side_effect=SystemExit):
+            with self.assertRaises(SystemExit):
+                self.store.sell_card(card["card_id"], 1, 8, external_reference="ref-1")
+        reopened = TrackerStore(self.tmp.name)
+        self.assertEqual(reopened.card_file("MTG").read_text(), before)
+        self.assertFalse(any(t["type"] == "sale" for t in reopened.list_transactions(0)))
+        reopened.sell_card(card["card_id"], 1, 8, external_reference="ref-1")
+        self.assertEqual(len([t for t in reopened.list_transactions(0) if t["type"] == "sale"]), 1)
+
+    def test_interrupted_return_is_rolled_back_on_reopen(self):
+        card = self.store.add_card("MTG", "Example #42", 1, buy_price="2.50")
+        sale = self.store.sell_card(card["card_id"], 1, 8)
+        with patch.object(self.store, "save_state", side_effect=SystemExit):
+            with self.assertRaises(SystemExit):
+                self.store.return_sale(sale["transaction_id"], 1, 8)
+        reopened = TrackerStore(self.tmp.name)
+        self.assertEqual(reopened.read_entries(), [])
+        self.assertFalse(any(t["type"] == "refund" for t in reopened.list_transactions(0)))
+        reopened.return_sale(sale["transaction_id"], 1, 8)
+        self.assertEqual(reopened.read_entries()[0].buy_price, 2.5)
+
+    def test_transactions_are_retained_beyond_one_thousand(self):
+        original = [{"transaction_id": str(index), "type": "sale"} for index in range(1000)]
+        self.store._write_json(self.store.transactions_path, original)
+
+        added = self.store.add_transaction({"type": "sale"})
+
+        transactions = self.store.list_transactions(limit=0)
+        self.assertEqual(len(transactions), 1001)
+        self.assertEqual(transactions[0]["transaction_id"], added["transaction_id"])
+        self.assertIn("0", {row["transaction_id"] for row in transactions})
 
     def test_wishlist_crud_and_alert_setting(self):
         added = self.store.add_wishlist("PKM", "Pikachu # base-25", "<=", 20, False)

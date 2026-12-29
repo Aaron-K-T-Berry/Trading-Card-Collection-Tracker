@@ -1,5 +1,6 @@
 """Historical totals, per-card price history, mover detection, value graph."""
 import csv
+import io
 import json
 import os
 import re
@@ -19,6 +20,7 @@ from tcg.config import (
     HISTORY_RETENTION_DAYS,
 )
 from tcg.notify import send_value_alert
+from tcg_tracker.files import durable_write
 
 
 def update_history_and_graph(total_value):
@@ -48,8 +50,9 @@ def update_history_and_graph(total_value):
 
     history.sort(key=lambda x: x[0])
 
-    with open(HISTORY_FILE, 'w', newline='') as f:
-        csv.writer(f).writerows(history)
+    buffer = io.StringIO(newline='')
+    csv.writer(buffer).writerows(history)
+    durable_write(HISTORY_FILE, buffer.getvalue().encode('utf-8'))
 
     if history:
         dates = [datetime.strptime(row[0], '%Y-%m-%d') for row in history]
@@ -87,8 +90,7 @@ def save_card_history(date, card_prices):
     if len(history) > HISTORY_RETENTION_DAYS:
         for old_date in sorted(history.keys())[:-HISTORY_RETENTION_DAYS]:
             del history[old_date]
-    with open(CARD_HISTORY_FILE, 'w') as f:
-        json.dump(history, f)
+    durable_write(CARD_HISTORY_FILE, json.dumps(history).encode('utf-8'))
 
 
 def load_card_history():

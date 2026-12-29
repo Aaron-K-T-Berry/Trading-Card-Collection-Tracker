@@ -7,11 +7,11 @@ replaces the last usable rates with incomplete data.
 
 import json
 import math
-import os
-import tempfile
 from datetime import date
 from pathlib import Path
 from urllib.request import Request, urlopen
+
+from .files import durable_write
 
 RATE_URL = "https://api.frankfurter.dev/v2/rates?base=AUD&quotes=USD,EUR"
 
@@ -56,15 +56,7 @@ def daily_rates(cache_path, today=None, fetch=None):
         for currency in ("USD", "EUR"):
             date.fromisoformat(observed[currency])
         data = _validate({"fetched_on": today.isoformat(), "rates": rates, "observed_on": observed})
-        path.parent.mkdir(parents=True, exist_ok=True)
-        fd, temporary = tempfile.mkstemp(dir=path.parent, prefix=".exchange-")
-        try:
-            with os.fdopen(fd, "w", encoding="utf-8") as handle:
-                json.dump(data, handle)
-            os.replace(temporary, path)
-        finally:
-            if os.path.exists(temporary):
-                os.unlink(temporary)
+        durable_write(path, json.dumps(data).encode("utf-8"))
         return data, False
     except (OSError, ValueError, TypeError, KeyError, IndexError, AttributeError):
         if cached:
