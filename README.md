@@ -21,6 +21,7 @@ A self-hosted collection and price tracker for Magic: The Gathering, Yu-Gi-Oh!, 
 - Keep last-known values when individual lookups fail.
 - Skip portfolio-history writes whenever a provider lookup fails.
 - Track price source, currency, finish, freshness, and transparent condition-adjusted estimates.
+- Convert provider prices to AUD using daily Frankfurter reference rates, with a cached fallback.
 - Generate an Excel export and a standalone HTML report.
 - Track per-card history, daily movers, gainers, and losers.
 - Send optional Discord value and wishlist deal alerts.
@@ -218,3 +219,9 @@ Price data comes from Scryfall, YGOPRODeck, TCGdex, and PriceCharting (graded Po
 ## License
 
 The code is available under the [MIT License](LICENSE). Card data, prices, and images belong to their providers and follow their own terms.
+
+### Currency and historical data
+
+Collection and wishlist refreshes convert USD and EUR market prices, including graded prices, to AUD. Buy prices, own graded values, wishlist targets, sale prices, fees and shipping are entered in AUD. The latest validated rates are cached in `exchange_rates.json`; if the service is unavailable the last valid rates are used. If no rates are available, refresh fails instead of treating foreign amounts as AUD.
+
+Existing collection lines and transactions are treated as AUD amounts; review any that were entered in another currency. Old USD or mixed-currency history remains in its original files and is not combined with the new AUD history. Refresh prices to populate the AUD totals and history.

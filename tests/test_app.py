@@ -82,7 +82,7 @@ class AppRouteTests(unittest.TestCase):
 
     def test_dashboard_reads_legacy_cached_price_data(self):
         (self.data_dir / "my_cards.txt").write_text("Lightning Bolt #150\n", encoding="utf-8")
-        (self.data_dir / "price_history.csv").write_text("2026-06-23,5.50\n", encoding="utf-8")
+        (self.data_dir / "aud_price_history.csv").write_text("2026-06-23,5.50\n", encoding="utf-8")
         (self.data_dir / "last_run_data.json").write_text(
             json.dumps(
                 {
@@ -92,6 +92,7 @@ class AppRouteTests(unittest.TestCase):
                             "name": "Lightning Bolt",
                             "set": "Core Set",
                             "price": "5.50",
+                            "currency": "AUD",
                             "image": "",
                             "uri": "https://example.test/card",
                         },
@@ -132,6 +133,7 @@ class AppRouteTests(unittest.TestCase):
                             "image": "https://example.test/lightning-bolt.jpg",
                             "uri": "https://example.test/lightning-bolt",
                             "current_price": 1.5,
+                            "currency": "AUD",
                             "target_price": 2,
                             "target_label": "< 2.00",
                             "operator": "<",
@@ -154,7 +156,7 @@ class AppRouteTests(unittest.TestCase):
 
     def test_dashboard_shows_portfolio_snapshot(self):
         (self.data_dir / "my_cards.txt").write_text("Lightning Bolt #150\n", encoding="utf-8")
-        (self.data_dir / "price_history.csv").write_text(
+        (self.data_dir / "aud_price_history.csv").write_text(
             "2026-06-22,100.00\n2026-06-23,125.25\n", encoding="utf-8"
         )
         (self.data_dir / "last_run_data.json").write_text(
@@ -166,6 +168,7 @@ class AppRouteTests(unittest.TestCase):
                             "name": "Lightning Bolt",
                             "set": "Core Set",
                             "price": "5.50",
+                            "currency": "AUD",
                             "image": "",
                             "uri": "https://example.test/card",
                         },
@@ -236,7 +239,7 @@ class AppRouteTests(unittest.TestCase):
         body = response.get_data(as_text=True)
         self.assertIn("Collector Booster Box", body)
         self.assertIn("$455.88", body)
-        self.assertIn('<td class="positive">$0.00</td>', body)
+        self.assertIn('<td class="positive">A$0.00</td>', body)
 
     def test_data_page_renders_transaction_with_null_realized_profit(self):
         self.client.post(
@@ -255,7 +258,7 @@ class AppRouteTests(unittest.TestCase):
         self.assertEqual(response.status_code, 200)
         body = response.get_data(as_text=True)
         self.assertIn("Null Profit Purchase", body)
-        self.assertIn('<td class="positive">$0.00</td>', body)
+        self.assertIn('<td class="positive">A$0.00</td>', body)
 
     def test_data_page_preserves_negative_realized_profit_display(self):
         self.client.post(
@@ -274,7 +277,7 @@ class AppRouteTests(unittest.TestCase):
         self.assertEqual(response.status_code, 200)
         body = response.get_data(as_text=True)
         self.assertIn("Loss Sale", body)
-        self.assertIn('<td class="negative">$-2.50</td>', body)
+        self.assertIn('<td class="negative">A$-2.50</td>', body)
 
     def test_card_detail_update_and_delete_routes(self):
         added = self.client.post(

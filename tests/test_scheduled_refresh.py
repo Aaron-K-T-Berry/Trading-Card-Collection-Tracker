@@ -9,6 +9,19 @@ from tcg import cards, main, wishlist
 from tcg_tracker.storage import TrackerStore, entry_to_card
 
 
+def setUpModule():
+    global exchange_patch
+    exchange_patch = patch("tcg_tracker.exchange._fetch", return_value=[
+        {"base": "AUD", "quote": "USD", "rate": 1.0, "date": "2026-01-01"},
+        {"base": "AUD", "quote": "EUR", "rate": 1.0, "date": "2026-01-01"},
+    ])
+    exchange_patch.start()
+
+
+def tearDownModule():
+    exchange_patch.stop()
+
+
 class ScheduledRefreshIntegrationTests(unittest.TestCase):
     def test_scheduled_entries_preserve_condition_bearing_collection_semantics(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -247,7 +260,7 @@ class ScheduledRefreshIntegrationTests(unittest.TestCase):
                     "name": "Lightning Bolt",
                     "set": "Foundations",
                     "price": "12.50",
-                    "currency": "USD",
+                    "currency": "AUD",
                     "source": "Scryfall",
                     "image": "https://example.test/new-card.jpg",
                     "uri": "https://example.test/new-card",
@@ -269,7 +282,7 @@ class ScheduledRefreshIntegrationTests(unittest.TestCase):
                     encoding="utf-8",
                 )
 
-            def refresh_wishlist():
+            def refresh_wishlist(*_args):
                 store.save_wishlist_cache(
                     [
                         {
@@ -277,6 +290,7 @@ class ScheduledRefreshIntegrationTests(unittest.TestCase):
                             "card_line": "Lightning Bolt #150",
                             "name": "Lightning Bolt",
                             "current_price": 3.25,
+                            "currency": "AUD",
                             "target_price": 4.0,
                             "target_label": "< 4.00",
                             "operator": "<",

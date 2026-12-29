@@ -59,7 +59,7 @@ def update_history_and_graph(total_value):
         plt.plot(dates, values, marker='o', linestyle='-', color='#6c5ce7', linewidth=2)
         plt.title('Total Collection Value', fontsize=14)
         plt.xlabel('Date')
-        plt.ylabel('Value (USD)')
+        plt.ylabel('Value (AUD)')
         plt.grid(True, linestyle='--', alpha=0.7)
         plt.gca().xaxis.set_major_formatter(mdates.DateFormatter('%m/%d'))
         plt.gcf().autofmt_xdate()

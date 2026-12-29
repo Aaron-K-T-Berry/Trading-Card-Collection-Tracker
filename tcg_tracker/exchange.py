@@ -66,7 +66,7 @@ def daily_rates(cache_path, today=None, fetch=None):
             if os.path.exists(temporary):
                 os.unlink(temporary)
         return data, False
-    except (OSError, ValueError, TypeError, KeyError, IndexError):
+    except (OSError, ValueError, TypeError, KeyError, IndexError, AttributeError):
         if cached:
             return cached, True
         raise ValueError("Exchange rates unavailable and no valid cached rates exist") from None
@@ -80,3 +80,29 @@ def to_aud(amount, currency, rates):
     if currency not in ("USD", "EUR"):
         raise ValueError(f"Unsupported currency: {currency}")
     return round(float(amount) / rates["rates"][currency], 2)
+
+
+def convert_card(card, rates, stale_rate=False):
+    """Convert provider prices once, retaining their source currency and rate date."""
+    from .core import apply_valuation
+
+    currency = str(card.get("market_currency") or card.get("currency") or "USD").upper()
+    if currency == "AUD":
+        return apply_valuation(card)
+    card["source_currency"] = currency
+    card["source_price"] = card.get("price")
+    if card.get("price") not in (None, "", "N/A"):
+        card["price"] = to_aud(card["price"], currency, rates)
+    # PriceCharting grades and comic ladders are always quoted in USD.
+    if card.get("graded_market") is not None:
+        card["graded_market"] = to_aud(card["graded_market"], "USD", rates)
+    if card.get("grade_prices"):
+        card["grade_prices"] = {
+            grade: to_aud(value, "USD", rates) if value is not None else None
+            for grade, value in card["grade_prices"].items()
+        }
+    card["market_currency"] = "AUD"
+    card["currency"] = "AUD"
+    card["exchange_rates"] = rates
+    card["exchange_rate_stale"] = stale_rate
+    return apply_valuation(card)
