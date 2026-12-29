@@ -65,6 +65,8 @@ class TrackerStore:
         self.data_dir = Path(data_dir)
         self.data_dir.mkdir(parents=True, exist_ok=True)
         self.collection_file = collection_file or os.environ.get("TCG_TRACKER_COLLECTION_FILE")
+        with self.data_lock(lock_name=".transaction-operation.lock"):
+            self._recover_transaction_operation()
 
     @property
     def state_path(self):
@@ -368,7 +370,7 @@ class TrackerStore:
         return {"status": "removed", "card_id": card_id}
 
     def sell_card(self, card_id, quantity, unit_price, fees=0, shipping=0, notes="", external_reference=""):
-        with self.data_lock(lock_name=".transaction-operation.lock"):
+        with self._transaction_operation():
             reference = str(external_reference or "").strip()
             if reference:
                 for transaction in self.list_transactions(limit=0):
@@ -416,7 +418,7 @@ class TrackerStore:
         return transaction
 
     def return_sale(self, transaction_id, quantity, refund_amount, notes=""):
-        with self.data_lock(lock_name=".transaction-operation.lock"):
+        with self._transaction_operation():
             transactions = self.list_transactions(limit=0)
             sale = next((item for item in transactions if item.get("transaction_id") == transaction_id and item.get("type") == "sale"), None)
             if not sale:
@@ -930,6 +932,46 @@ class TrackerStore:
         if not restored:
             raise ValueError("No tracker data was found in the backup")
         return {"status": "restored", "files": restored}
+
+    def _transaction_files(self):
+        paths = [self.data_dir / name for name in GAME_FILES.values()]
+        paths.extend([self.data_dir / LEGACY_COLLECTION_FILE, self.state_path,
+                      self.card_history_path, self.transactions_path])
+        if self.collection_file:
+            paths.append(self.data_dir / self.collection_file)
+        return list(dict.fromkeys(paths))
+
+    def _recover_transaction_operation(self):
+        journal = self.data_dir / ".transaction-operation.json"
+        if not journal.exists():
+            return
+        snapshots = json.loads(journal.read_text(encoding="utf-8"))
+        for path in self._transaction_files():
+            key = str(path)
+            if key not in snapshots:
+                raise RuntimeError("Transaction recovery journal does not match collection configuration")
+            content = snapshots[key]
+            if content is None:
+                path.unlink(missing_ok=True)
+            else:
+                self._atomic_write_text(path, content)
+        journal.unlink()
+
+    @contextmanager
+    def _transaction_operation(self):
+        with self.data_lock(lock_name=".transaction-operation.lock"):
+            self._recover_transaction_operation()
+            journal = self.data_dir / ".transaction-operation.json"
+            snapshots = {str(path): path.read_text(encoding="utf-8") if path.exists() else None
+                         for path in self._transaction_files()}
+            self._write_json(journal, snapshots)
+            try:
+                yield
+            except Exception:
+                self._recover_transaction_operation()
+                raise
+            else:
+                journal.unlink()
 
     @contextmanager
     def data_lock(self, timeout=5, lock_name=".data.lock"):

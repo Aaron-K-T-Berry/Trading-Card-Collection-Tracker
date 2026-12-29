@@ -1,5 +1,6 @@
 import tempfile
 import unittest
+from unittest.mock import patch
 
 from tcg_tracker.analytics import card_trends, data_health, portfolio_breakdowns
 from tcg_tracker.importer import parse_collection_csv
@@ -56,6 +57,30 @@ class CollectionManagementTests(unittest.TestCase):
         self.assertEqual(refund["refund_amount"], 8)
         with self.assertRaises(ValueError):
             self.store.return_sale(sale["transaction_id"], 1, 8)
+
+    def test_interrupted_sale_is_rolled_back_on_reopen(self):
+        card = self.store.add_card("MTG", "Example #42", 1, buy_price="2.50")
+        before = self.store.card_file("MTG").read_text()
+        with patch.object(self.store, "delete_card", side_effect=SystemExit):
+            with self.assertRaises(SystemExit):
+                self.store.sell_card(card["card_id"], 1, 8, external_reference="ref-1")
+        reopened = TrackerStore(self.tmp.name)
+        self.assertEqual(reopened.card_file("MTG").read_text(), before)
+        self.assertFalse(any(t["type"] == "sale" for t in reopened.list_transactions(0)))
+        reopened.sell_card(card["card_id"], 1, 8, external_reference="ref-1")
+        self.assertEqual(len([t for t in reopened.list_transactions(0) if t["type"] == "sale"]), 1)
+
+    def test_interrupted_return_is_rolled_back_on_reopen(self):
+        card = self.store.add_card("MTG", "Example #42", 1, buy_price="2.50")
+        sale = self.store.sell_card(card["card_id"], 1, 8)
+        with patch.object(self.store, "save_state", side_effect=SystemExit):
+            with self.assertRaises(SystemExit):
+                self.store.return_sale(sale["transaction_id"], 1, 8)
+        reopened = TrackerStore(self.tmp.name)
+        self.assertEqual(reopened.read_entries(), [])
+        self.assertFalse(any(t["type"] == "refund" for t in reopened.list_transactions(0)))
+        reopened.return_sale(sale["transaction_id"], 1, 8)
+        self.assertEqual(reopened.read_entries()[0].buy_price, 2.5)
 
     def test_transactions_are_retained_beyond_one_thousand(self):
         original = [{"transaction_id": str(index), "type": "sale"} for index in range(1000)]
