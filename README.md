@@ -121,7 +121,7 @@ Sales and purchases appear under **Data > Activity**. Realized and unrealized pr
 
 ## Import And Backup
 
-The **Data > Import & Backup** view previews CSV rows before importing them. It recognizes common headings such as card name, product line, collector number, quantity, printing, condition, price paid, grader, grade, cert number, and graded value. For comics, use `Comics` as the game and put the PriceCharting page in the name, as in `Amazing Spider-Man #300 (1988) # amazing-spider-man/amazing-spider-man-300-1988`.
+The **Data > Import & Backup** view previews CSV rows before importing them. It recognizes common headings such as card name, product line, collector number, set code, quantity, printing, condition, price paid, grader, grade, cert number, and graded value. For comics, use `Comics` as the game and put the PriceCharting page in the name, as in `Amazing Spider-Man #300 (1988) # amazing-spider-man/amazing-spider-man-300-1988`.
 
 The backup ZIP contains collection and wishlist files, histories, transactions, caches, and preferences. It does not contain environment variables, webhook URLs, PINs, or other secrets. A daily rotating backup is also written under the mounted `data/backups` directory.
 
@@ -225,3 +225,5 @@ The code is available under the [MIT License](LICENSE). Card data, prices, and i
 Collection and wishlist refreshes convert USD and EUR market prices, including graded prices, to AUD. Buy prices, own graded values, wishlist targets, sale prices, fees and shipping are entered in AUD. The latest validated rates are cached in `exchange_rates.json`; if the service is unavailable the last valid rates are used. If no rates are available, refresh fails instead of treating foreign amounts as AUD.
 
 Existing collection lines and transactions are treated as AUD amounts; review any that were entered in another currency. Old USD or mixed-currency history remains in its original files and is not combined with the new AUD history. Refresh prices to populate the AUD totals and history.
+
+Magic printings can be identified as `Card name # set-code/collector-number` (for example `Card name # mh3/241`). Search on Add shows all available printings. To confirm an existing printing, edit its collection line to add the set code; its price history is retained. Existing number-only lines continue to work. CSV imports accept a `Set Code` column alongside `Collector Number`.

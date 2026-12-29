@@ -418,16 +418,32 @@ def comic_graded_price(card, retries=None):
 
 
 def search_mtg(query):
-    url = "https://api.scryfall.com/cards/search?q=" + urllib.parse.quote(query)
-    data = request_json(url)
-    return [scryfall_to_card(card) for card in data.get("data", [])[:20]]
+    url = "https://api.scryfall.com/cards/search?unique=prints&q=" + urllib.parse.quote(query)
+    cards = []
+    while url:
+        data = request_json(url)
+        cards.extend(scryfall_to_card(card) for card in data.get("data", []))
+        url = data.get("next_page") if data.get("has_more") else None
+    return cards
 
 
 def fetch_mtg(name, finish="regular"):
     collector_match = re.search(r"\s*#\s*(\S+)\s*$", name)
     lookup_name = _mtg_lookup_name(re.sub(r"\s*#\s*\S+\s*$", "", name).strip())
     if collector_match:
-        collector_number = _normalize_mtg_collector_number(collector_match.group(1))
+        identifier = collector_match.group(1)
+        if "/" in identifier:
+            set_code, number = identifier.split("/", 1)
+            if not re.fullmatch(r"[A-Za-z0-9]+", set_code) or not re.fullmatch(r"[A-Za-z0-9]+", number):
+                raise ValueError("Invalid MTG set code or collector number")
+            collector_number = _normalize_mtg_collector_number(number)
+            url = f"https://api.scryfall.com/cards/{set_code.lower()}/{urllib.parse.quote(collector_number)}"
+            card = request_json(url)
+            if (str(card.get("set") or "").casefold() != set_code.casefold()
+                    or _normalize_mtg_collector_number(card.get("collector_number")) != collector_number):
+                raise ValueError("MTG set or collector number mismatch")
+            return scryfall_to_card(card, finish=finish)
+        collector_number = _normalize_mtg_collector_number(identifier)
         query = f'name:"{lookup_name}" cn:"{collector_number}"'
         matches = request_json(
             "https://api.scryfall.com/cards/search?q=" + urllib.parse.quote(query)
@@ -482,6 +498,8 @@ def scryfall_to_card(data, finish="regular"):
         image = data["card_faces"][0].get("image_uris", {}).get("normal", "")
     name = data.get("flavor_name") or data.get("name", "")
     collector_number = data.get("collector_number")
+    set_code = data.get("set", "")
+    identifier = f"{set_code}/{collector_number}" if set_code and collector_number else collector_number
     return {
         "game": "MTG",
         "name": name,
@@ -493,7 +511,7 @@ def scryfall_to_card(data, finish="regular"):
         "source": "Scryfall",
         "image": image,
         "uri": data.get("scryfall_uri", "#"),
-        "card_line": f"{name} # {collector_number}" if collector_number else name,
+        "card_line": f"{name} # {identifier}" if identifier else name,
         "finishes": data.get("finishes", ["regular"]),
     }
 
