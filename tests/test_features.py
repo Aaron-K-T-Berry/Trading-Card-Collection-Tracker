@@ -38,6 +38,25 @@ class CollectionManagementTests(unittest.TestCase):
         self.assertIn("2x Lightning Bolt #150", self.store.card_file("MTG").read_text())
         self.assertEqual(self.store.list_transactions()[0]["type"], "sale")
 
+    def test_repeated_sale_reference_records_one_sale(self):
+        card = self.store.add_card("MTG", "Example #42", 1, "foil", "2.50", "LP")
+        sale = self.store.sell_card(card["card_id"], 1, 8, external_reference="order-line-1")
+        repeated = self.store.sell_card(card["card_id"], 1, 8, external_reference="order-line-1")
+        self.assertEqual(sale, repeated)
+        self.assertEqual(self.store.read_entries(), [])
+        self.assertEqual(len([t for t in self.store.list_transactions(0) if t["type"] == "sale"]), 1)
+
+    def test_return_restores_removed_line_and_logs_refund(self):
+        card = self.store.add_card("MTG", "Example #42", 1, "foil", "2.50", "LP")
+        original = self.store.card_file("MTG").read_text()
+        sale = self.store.sell_card(card["card_id"], 1, 8, external_reference="order-line-1")
+        refund = self.store.return_sale(sale["transaction_id"], 1, 8)
+        self.assertEqual(self.store.card_file("MTG").read_text(), original)
+        self.assertEqual(refund["type"], "refund")
+        self.assertEqual(refund["refund_amount"], 8)
+        with self.assertRaises(ValueError):
+            self.store.return_sale(sale["transaction_id"], 1, 8)
+
     def test_transactions_are_retained_beyond_one_thousand(self):
         original = [{"transaction_id": str(index), "type": "sale"} for index in range(1000)]
         self.store._write_json(self.store.transactions_path, original)

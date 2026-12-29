@@ -240,8 +240,19 @@ def create_app(config=None):
                     payload.get("fees", 0),
                     payload.get("shipping", 0),
                     payload.get("notes", ""),
+                    payload.get("external_reference", ""),
                 )
             )
+        except KeyError as exc:
+            return jsonify({"error": str(exc)}), 404
+        except (TypeError, ValueError, RuntimeError) as exc:
+            return jsonify({"error": str(exc)}), 400
+
+    @app.post("/api/transactions/<transaction_id>/return")
+    def api_return_sale(transaction_id):
+        payload = request.get_json(silent=True) or {}
+        try:
+            return jsonify(store.return_sale(transaction_id, payload.get("quantity"), payload.get("refund_amount"), payload.get("notes", "")))
         except KeyError as exc:
             return jsonify({"error": str(exc)}), 404
         except (TypeError, ValueError, RuntimeError) as exc:

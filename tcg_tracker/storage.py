@@ -1,5 +1,6 @@
 import io
 import json
+import math
 import os
 import time
 import uuid
@@ -366,7 +367,18 @@ class TrackerStore:
         self.save_state(state)
         return {"status": "removed", "card_id": card_id}
 
-    def sell_card(self, card_id, quantity, unit_price, fees=0, shipping=0, notes=""):
+    def sell_card(self, card_id, quantity, unit_price, fees=0, shipping=0, notes="", external_reference=""):
+        with self.data_lock(lock_name=".transaction-operation.lock"):
+            reference = str(external_reference or "").strip()
+            if reference:
+                for transaction in self.list_transactions(limit=0):
+                    if transaction.get("type") == "sale" and transaction.get("external_reference") == reference:
+                        if transaction.get("card_id") != card_id:
+                            raise ValueError("Reference already belongs to another sale")
+                        return transaction
+            return self._sell_card(card_id, quantity, unit_price, fees, shipping, notes, reference)
+
+    def _sell_card(self, card_id, quantity, unit_price, fees, shipping, notes, reference):
         row = self._find_collection_row(card_id)
         entry = row["entry"]
         quantity = int(quantity or 0)
@@ -381,6 +393,8 @@ class TrackerStore:
         transaction = self.add_transaction(
             {
                 "type": "sale",
+                "external_reference": reference,
+                "source_line": entry.raw_line,
                 "card_id": card_id,
                 "game": entry.game,
                 "name": entry.name,
@@ -400,6 +414,50 @@ class TrackerStore:
         else:
             self.update_card(card_id, {"quantity": entry.quantity - quantity})
         return transaction
+
+    def return_sale(self, transaction_id, quantity, refund_amount, notes=""):
+        with self.data_lock(lock_name=".transaction-operation.lock"):
+            transactions = self.list_transactions(limit=0)
+            sale = next((item for item in transactions if item.get("transaction_id") == transaction_id and item.get("type") == "sale"), None)
+            if not sale:
+                raise KeyError("Sale not found")
+            if not sale.get("source_line"):
+                raise ValueError("Sale does not contain the original card line")
+            quantity = int(quantity or 0)
+            returned = sum(item.get("quantity", 0) for item in transactions if item.get("type") == "refund" and item.get("sale_id") == transaction_id)
+            if quantity < 1 or quantity > sale["quantity"] - returned:
+                raise ValueError("Return quantity exceeds the remaining sale quantity")
+            refund_amount = float(refund_amount)
+            if not math.isfinite(refund_amount) or refund_amount < 0:
+                raise ValueError("Refund amount must be a non-negative number")
+            original = parse_collection_line(sale["source_line"], sale["game"])
+            def line_for(entry, count):
+                return build_card_line(entry.name, count, entry.finish, entry.buy_price, entry.condition, entry.slab)
+            target = line_for(original, 1)
+            with self.data_lock():
+                matching = [row for row in self._collection_rows() if row["game"] == sale["game"] and line_for(row["entry"], 1) == target]
+                if len(matching) > 1:
+                    raise ValueError("Multiple matching collection lines; resolve them before returning")
+                if matching:
+                    row = matching[0]
+                    lines = self._read_file_lines(row["path"])
+                    replacement = line_for(original, row["entry"].quantity + quantity)
+                    if row["path"].name == LEGACY_COLLECTION_FILE and row["game"] != "MTG":
+                        replacement = f"[{row['game']}] {replacement}"
+                    lines[row["index"]] = replacement
+                    self._write_lines(row["path"], lines)
+                else:
+                    path = self.unified_collection_path or self.card_file(sale["game"])
+                    lines = self._read_file_lines(path)
+                    replacement = line_for(original, quantity)
+                    if path.name == LEGACY_COLLECTION_FILE and sale["game"] != "MTG":
+                        replacement = f"[{sale['game']}] {replacement}"
+                    lines.append(replacement)
+                    self._write_lines(path, lines)
+            self.save_state(self.load_state())
+            return self.add_transaction({"type": "refund", "sale_id": transaction_id, "game": sale["game"],
+                                         "name": sale["name"], "quantity": quantity,
+                                         "refund_amount": round(refund_amount, 2), "notes": str(notes or "").strip()})
 
     def archive_card(self, card_id, notes=""):
         row = self._find_collection_row(card_id)
@@ -874,8 +932,8 @@ class TrackerStore:
         return {"status": "restored", "files": restored}
 
     @contextmanager
-    def data_lock(self, timeout=5):
-        lock_path = self.data_dir / ".data.lock"
+    def data_lock(self, timeout=5, lock_name=".data.lock"):
+        lock_path = self.data_dir / lock_name
         started = time.monotonic()
         descriptor = None
         while descriptor is None:
