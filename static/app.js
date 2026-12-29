@@ -17,11 +17,11 @@ window.tcgApiFetch = async function tcgApiFetch(url, options = {}) {
   return data;
 };
 
-window.tcgMoney = function tcgMoney(value, currency = "USD") {
+window.tcgMoney = function tcgMoney(value, currency = "AUD") {
   const number = value == null ? NaN : Number(value);
   if (!Number.isFinite(number)) return "N/A";
   try {
-    return new Intl.NumberFormat("en-US", { style: "currency", currency }).format(number);
+    return new Intl.NumberFormat("en-AU", { style: "currency", currency, currencyDisplay: "symbol" }).format(number);
   } catch (_) {
     return `${currency} ${number.toFixed(2)}`;
   }

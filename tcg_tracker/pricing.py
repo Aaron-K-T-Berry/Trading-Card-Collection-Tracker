@@ -17,6 +17,7 @@ from .core import (
     parse_collection_line,
     update_history,
 )
+from .exchange import convert_card, daily_rates
 from .storage import entry_to_card
 
 USER_AGENT = "MultiTCGTracker/2.0"
@@ -63,6 +64,7 @@ def search_cards(game, query):
 def refresh_collection(store, today=None, progress=None):
     refresh_day = today or date.today()
     entries = store.read_entries()
+    rates, rate_stale = daily_rates(store.data_dir / "exchange_rates.json", refresh_day)
     previous_cards = store.load_state().get("cards", [])
     previous_by_id = {
         card.get("card_id"): card for card in previous_cards if card.get("card_id")
@@ -73,7 +75,7 @@ def refresh_collection(store, today=None, progress=None):
     for index, entry in enumerate(entries):
         identity = card_identity(entry.game, entry.raw_line)
         try:
-            card = fetch_entry(entry, today=refresh_day)
+            card = convert_card(fetch_entry(entry, today=refresh_day), rates, rate_stale)
         except Exception as exc:
             previous = previous_by_id.get(identity)
             if not previous and index < len(previous_cards):
@@ -101,7 +103,7 @@ def refresh_collection(store, today=None, progress=None):
     total_value = sum(
         card.get("value") or 0
         for card in cards
-        if str(card.get("currency") or "USD").upper() == "USD"
+        if str(card.get("currency") or "USD").upper() == "AUD"
     )
     history_result = update_history(
         store.history_path,
@@ -118,6 +120,7 @@ def refresh_collection(store, today=None, progress=None):
         "failures": failures,
         "history_updated": history_result.updated,
         "history_note": history_result.reason,
+        "exchange_rate_stale": rate_stale,
     }
     store.save_state(state)
     store.save_card_history(cards, today=refresh_day)
@@ -126,6 +129,7 @@ def refresh_collection(store, today=None, progress=None):
 
 def refresh_wishlist(store, today=None, progress=None):
     refresh_day = today or date.today()
+    rates, rate_stale = daily_rates(store.data_dir / "exchange_rates.json", refresh_day)
     previous_items = store.read_wishlist(limit=0)
     cache_items = []
     failures = []
@@ -134,11 +138,11 @@ def refresh_wishlist(store, today=None, progress=None):
         cached_item = dict(item)
         try:
             entry = parse_collection_line(item["card_line"], item["game"])
-            card = fetch_entry(entry, today=refresh_day)
+            card = convert_card(fetch_entry(entry, today=refresh_day), rates, rate_stale)
             current_price = price_to_float(
                 card.get("unit_value")
                 if card.get("unit_value") is not None
-                else card.get("price")
+                else None
             )
             cached_item.update(
                 {
@@ -157,6 +161,9 @@ def refresh_wishlist(store, today=None, progress=None):
                 }
             )
         except Exception as exc:
+            if cached_item.get("currency") != "AUD":
+                cached_item["current_price"] = None
+                cached_item["is_deal"] = False
             cached_item["stale"] = True
             cached_item["last_error"] = str(exc)
             failures.append(

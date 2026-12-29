@@ -43,6 +43,11 @@ BACKUP_FILES = {
     WISHLIST_FILE,
     "collection_state.json",
     "price_history.csv",
+    "aud_price_history.csv",
+    "aud_card_price_history.json",
+    "exchange_rates.json",
+    "aud_last_run_prices.json",
+    "aud_last_run_data.json",
     CARD_HISTORY_FILE,
     LEGACY_RUN_DATA_FILE,
     "last_run_prices.json",
@@ -66,11 +71,11 @@ class TrackerStore:
 
     @property
     def history_path(self):
-        return self.data_dir / "price_history.csv"
+        return self.data_dir / "aud_price_history.csv"
 
     @property
     def card_history_path(self):
-        return self.data_dir / CARD_HISTORY_FILE
+        return self.data_dir / "aud_card_price_history.json"
 
     @property
     def legacy_run_data_path(self):
@@ -326,7 +331,7 @@ class TrackerStore:
 
     @staticmethod
     def _with_total(state):
-        state["total_value"] = round(sum(card.get("value") or 0 for card in state["cards"]), 2)
+        state["total_value"] = round(sum(card.get("value") or 0 for card in state["cards"] if card.get("currency") == "AUD"), 2)
         return state
 
     def _move_card_history(self, game, old_line, new_line):
@@ -357,7 +362,7 @@ class TrackerStore:
             for card in state.get("cards", [])
             if card.get("card_id") != card_id and card.get("source_line") != row["entry"].raw_line
         ]
-        state["total_value"] = round(sum(card.get("value") or 0 for card in state["cards"]), 2)
+        state["total_value"] = round(sum(card.get("value") or 0 for card in state["cards"] if card.get("currency") == "AUD"), 2)
         self.save_state(state)
         return {"status": "removed", "card_id": card_id}
 
@@ -431,13 +436,13 @@ class TrackerStore:
         entries = self.read_entries()
         state["cards"] = self._reconcile_cards(state.get("cards", []), entries)
         state.setdefault("failures", [])
-        state["total_value"] = round(sum(card.get("value") or 0 for card in state["cards"]), 2)
+        state["total_value"] = round(sum(card.get("value") or 0 for card in state["cards"] if card.get("currency") == "AUD"), 2)
         return state
 
     def save_state(self, state):
         self._write_json(self.state_path, state)
 
-    def publish_scheduled_refresh(self, items, today=None):
+    def publish_scheduled_refresh(self, items, today=None, rate_stale=False):
         """Publish legacy scheduled results as the dashboard's canonical snapshot."""
         refresh_day = today or date.today()
         entries = self.read_entries()
@@ -489,7 +494,7 @@ class TrackerStore:
         total_value = sum(
             card.get("value") or 0
             for card in cards
-            if str(card.get("currency") or "USD").upper() == "USD"
+            if str(card.get("currency") or "USD").upper() == "AUD"
         )
         state = {
             "last_updated": refresh_day.isoformat(),
@@ -497,6 +502,7 @@ class TrackerStore:
             "cards": cards,
             "failures": failures,
             "source": LEGACY_RUN_DATA_FILE,
+            "exchange_rate_stale": rate_stale,
         }
         self.save_state(state)
         return state
@@ -544,7 +550,7 @@ class TrackerStore:
         history = self.read_card_history()
         prices = {}
         for card in cards:
-            if card.get("stale") or card.get("unit_value") is None:
+            if card.get("stale") or card.get("currency") != "AUD" or card.get("unit_value") is None:
                 continue
             prices[card.get("card_id") or card.get("card_key")] = card["unit_value"]
         if prices:
@@ -582,8 +588,8 @@ class TrackerStore:
             operator, target_price = self._parse_wishlist_target(target)
             wishlist_id = self._wishlist_id(game, name)
             cached = cache.get(self._wishlist_key(game, name), {})
-            current_price = cached.get("current_price")
-            is_deal = bool(cached.get("is_deal"))
+            current_price = cached.get("current_price") if cached.get("currency") == "AUD" else None
+            is_deal = bool(cached.get("is_deal")) if current_price is not None else False
             items.append(
                 {
                     "wishlist_id": wishlist_id,
@@ -991,7 +997,7 @@ class TrackerStore:
                 cards.append(cached_item_to_card(cached, None, card_key))
         return {
             "last_updated": self._last_refresh_date(),
-            "total_value": round(sum(card.get("value") or 0 for card in cards), 2),
+            "total_value": round(sum(card.get("value") or 0 for card in cards if card.get("currency") == "AUD"), 2),
             "cards": cards,
             "failures": [],
             "source": LEGACY_RUN_DATA_FILE,
@@ -1153,6 +1159,11 @@ def cached_item_to_card(cached, entry=None, card_key=""):
         "market_currency": data.get("market_currency") or data.get("currency", "USD"),
         **slab_fields(entry.slab if entry else None),
         "graded_market": data.get("graded_market"),
+        "grade_prices": data.get("grade_prices"),
+        "source_currency": data.get("source_currency"),
+        "source_price": data.get("source_price"),
+        "exchange_rates": data.get("exchange_rates"),
+        "exchange_rate_stale": data.get("exchange_rate_stale", False),
         "graded_uri": data.get("graded_uri", ""),
         "graded_note": data.get("graded_note", ""),
         "source": data.get("source", "Legacy cache"),

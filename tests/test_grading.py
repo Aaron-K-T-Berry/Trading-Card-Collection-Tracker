@@ -16,6 +16,19 @@ from tcg_tracker.storage import TrackerStore
 MARKET = {"game": "PKM", "name": "Pikachu", "price": 20.0, "currency": "USD", "source": "Test"}
 
 
+def setUpModule():
+    global exchange_patch
+    exchange_patch = patch("tcg_tracker.exchange._fetch", return_value=[
+        {"base": "AUD", "quote": "USD", "rate": 1.0, "date": "2026-01-01"},
+        {"base": "AUD", "quote": "EUR", "rate": 1.0, "date": "2026-01-01"},
+    ])
+    exchange_patch.start()
+
+
+def tearDownModule():
+    exchange_patch.stop()
+
+
 class SlabLineTests(unittest.TestCase):
     def test_full_slab_line_round_trips(self):
         line = "Pikachu #base1-58 (Foil) [LP] {PSA 10 #12345678 = 120.00} | 40.00"
@@ -64,10 +77,10 @@ class SlabValueTests(unittest.TestCase):
         self.assertEqual(self.fetch("Pikachu #1 [LP] {PSA 10}")["value"], 20.0)
         self.assertEqual(self.fetch("Pikachu #1 [LP]")["value"], 17.0)
 
-    def test_graded_value_is_usd_and_works_without_a_market_price(self):
+    def test_graded_value_is_aud_and_works_without_a_market_price(self):
         card = self.fetch("Pikachu #1 {PSA 10 = 120}", price=None, currency="EUR")
         self.assertEqual(
-            (card["value"], card["currency"], card["market_currency"]), (120.0, "USD", "EUR")
+            (card["value"], card["currency"], card["market_currency"]), (120.0, "AUD", "EUR")
         )
 
 

@@ -124,7 +124,7 @@ def entry_fields(entry):
 def apply_valuation(card):
     """Set a card's unit value, total, and P/L from its market price, condition, and grade.
 
-    A slab uses the value you set, then the looked-up price for its grade (both USD). Without
+    A slab uses the value you set, then the looked-up price for its grade. Your own value is in AUD. Without
     either it falls back to the full ungraded market price, because raw-condition discounts do
     not apply to a graded card. `graded_basis` records which one was used.
     """
@@ -137,7 +137,9 @@ def apply_valuation(card):
     if card.get("grader") and (own_value is not None or graded_market is not None):
         card["graded_basis"] = "own" if own_value is not None else "market"
         unit_value = own_value if own_value is not None else graded_market
-        card["currency"] = "USD"
+        card["currency"] = "AUD" if own_value is not None else (
+            "AUD" if market_currency == "AUD" else "USD"
+        )
         card["condition_multiplier"] = 1.0
     else:
         condition = "NM" if card.get("grader") else card.get("condition")
@@ -152,7 +154,7 @@ def apply_valuation(card):
     card["value"] = round(unit_value * quantity, 2) if unit_value is not None else None
     card["profit_loss"] = (
         round((unit_value - buy_price) * quantity, 2)
-        if unit_value is not None and buy_price is not None
+        if unit_value is not None and buy_price is not None and card["currency"] == "AUD"
         else None
     )
     return card

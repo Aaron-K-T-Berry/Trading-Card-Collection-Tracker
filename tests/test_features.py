@@ -81,10 +81,10 @@ class ImportTests(unittest.TestCase):
 
 
 class AnalyticsTests(unittest.TestCase):
-    def test_foreign_currency_is_not_mixed_into_usd_total(self):
+    def test_foreign_currency_is_not_mixed_into_aud_total(self):
         data = portfolio_breakdowns(
             [
-                {"name": "USD Card", "game": "MTG", "value": 10, "currency": "USD", "quantity": 1},
+                {"name": "AUD Card", "game": "MTG", "value": 10, "currency": "AUD", "quantity": 1},
                 {"name": "EUR Card", "game": "PKM", "value": 20, "currency": "EUR", "quantity": 1},
             ]
         )

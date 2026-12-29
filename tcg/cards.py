@@ -3,6 +3,7 @@ import time
 
 from tcg.config import REQUEST_DELAY
 from tcg_tracker.core import parse_collection_line
+from tcg_tracker.exchange import convert_card
 from tcg_tracker.pricing import fetch_entry
 
 
@@ -44,7 +45,7 @@ def _parse_scheduled_entry(card, game):
         return parse_collection_line(card_text.split("|", 1)[0], game)
 
 
-def process_file(filename, default_game='MTG', last_run_prices=None, last_run_data=None):
+def process_file(filename, default_game='MTG', last_run_prices=None, last_run_data=None, rates=None, rate_stale=False):
     """Process a card list. Each line may be tagged [MTG]/[YGO]/[PKM]; default applies otherwise."""
     last_run_prices = last_run_prices or {}
     last_run_data = last_run_data or {}
@@ -72,6 +73,8 @@ def process_file(filename, default_game='MTG', last_run_prices=None, last_run_da
 
         try:
             data = fetch_entry(entry)
+            if rates is not None:
+                data = convert_card(data, rates, rate_stale)
         except Exception as exc:
             data = None
             print(f"[{game_name}] Error fetching {entry.name}: {exc}")

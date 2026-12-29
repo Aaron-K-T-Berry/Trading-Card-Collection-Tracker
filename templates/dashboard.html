@@ -33,7 +33,8 @@
 
   <section class="hero-panel">
     <div class="hero-main">
-      <p class="eyebrow">Total collection value</p>
+      <p class="eyebrow">Total collection value (AUD)</p>
+      {% if exchange_rate_stale %}<p class="muted">Using cached exchange rates.</p>{% endif %}
       <h1>{{ total_value|money }}</h1>
       {% if return_pct is not none %}
       <p class="hero-return {{ 'positive' if profit_loss >= 0 else 'negative' }}">
@@ -227,7 +228,7 @@
     <label class="field-label">Card name or ID<input class="input" id="wishlistCardLine" required></label>
     <div class="form-grid">
       <label class="field-label">Target direction<select class="input" id="wishlistOperator"><option value="<">Below</option><option value="<=">At or below</option><option value=">">Above</option><option value=">=">At or above</option></select></label>
-      <label class="field-label">Target price<input class="input" id="wishlistTarget" type="number" min="0" step="0.01" required></label>
+      <label class="field-label">Target price (AUD)<input class="input" id="wishlistTarget" type="number" min="0" step="0.01" required></label>
     </div>
     <label class="toggle-field"><input id="wishlistAlert" type="checkbox" checked><span>Discord alerts enabled</span></label>
     <div class="dialog-actions"><button class="button" type="submit">Save Target</button><button class="button button-danger" id="deleteWishlistButton" type="button" hidden>Delete</button></div>

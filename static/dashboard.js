@@ -190,9 +190,9 @@ function setupCollectionTools() {
     const visible = cards.filter(card => !card.hidden);
     visible.sort((a, b) => compareCards(a, b, sortValue)).forEach(card => list.appendChild(card));
     if (summary) {
-      const usdValue = visible.filter(card => card.dataset.currency === "USD").reduce((sum, card) => sum + Number(card.dataset.value || 0), 0);
+      const audValue = visible.filter(card => card.dataset.currency === "AUD").reduce((sum, card) => sum + Number(card.dataset.value || 0), 0);
       const count = visible.length === cards.length ? `${cards.length} rows` : `${visible.length} of ${cards.length} rows`;
-      summary.textContent = visible.length ? `${count} · ${window.tcgMoney(usdValue)}` : "No cards match these filters";
+      summary.textContent = visible.length ? `${count} · ${window.tcgMoney(audValue)}` : "No cards match these filters";
     }
     savePreference("tcg-sort", sortValue);
   };
@@ -289,7 +289,7 @@ function renderCardDetail(card) {
       ${slab
         ? `<div><span>Graded value / ${comic ? "comic" : "card"}</span><strong>${card.graded_basis ? window.tcgMoney(card.unit_value) : "Not found"}</strong><small>${card.graded_basis ? [marketValue ? card.graded_note : "", gradePremium(card)].filter(Boolean).map(window.tcgEscape).join(" · ") : "Using the ungraded price for now"}</small></div>`
         : `<div><span>Condition estimate</span><strong>${window.tcgMoney(card.unit_value, card.currency)}</strong><small>${Math.round(Number(card.condition_multiplier || 1) * 100)}% of market</small></div>`}
-      <div><span>Cost basis</span><strong>${card.buy_price == null ? "N/A" : window.tcgMoney(Number(card.buy_price) * Number(card.quantity || 1), card.currency)}</strong></div>
+      <div><span>Cost basis</span><strong>${card.buy_price == null ? "N/A" : window.tcgMoney(Number(card.buy_price) * Number(card.quantity || 1), "AUD")}</strong></div>
       <div><span>Unrealized P/L</span><strong class="${card.profit_loss == null ? "" : card.profit_loss >= 0 ? "positive" : "negative"}">${window.tcgMoney(card.profit_loss, card.currency)}</strong></div>
     </section>
     <section class="card-history-section">
@@ -314,7 +314,7 @@ function renderCardDetail(card) {
       <label class="field-label">${comic ? "Comic name and PriceCharting ID" : "Card name or ID"}<input class="input" id="editCardName" value="${window.tcgEscapeAttr(card.editable_name || card.name)}" required></label>
       <div class="form-grid">
         <label class="field-label">Quantity<input class="input" id="editQuantity" type="number" min="1" value="${Number(card.quantity || 1)}" required></label>
-        <label class="field-label">Purchase price / card<input class="input" id="editBuyPrice" type="number" min="0" step="0.01" value="${card.buy_price == null ? "" : Number(card.buy_price).toFixed(2)}"></label>
+        <label class="field-label">Purchase price / card (AUD)<input class="input" id="editBuyPrice" type="number" min="0" step="0.01" value="${card.buy_price == null ? "" : Number(card.buy_price).toFixed(2)}"></label>
         ${slab ? `<input type="hidden" id="editCondition" value="${window.tcgEscapeAttr(card.condition || "NM")}">` : `<label class="field-label">Condition<select class="input" id="editCondition">${conditionOptions(card.condition)}</select></label>`}
         ${comic ? `<input type="hidden" id="editFinish" value="regular">` : `<label class="field-label">Finish<select class="input" id="editFinish">${finishOptions(card.finish)}</select></label>`}
       </div>
@@ -325,9 +325,9 @@ function renderCardDetail(card) {
       <form class="form-stack" id="saleForm">
         <div class="form-grid">
           <label class="field-label">Quantity<input class="input" id="saleQuantity" type="number" min="1" max="${Number(card.quantity || 1)}" value="1" required></label>
-          <label class="field-label">Sale price / card<input class="input" id="salePrice" type="number" min="0" step="0.01" required></label>
-          <label class="field-label">Fees<input class="input" id="saleFees" type="number" min="0" step="0.01" value="0"></label>
-          <label class="field-label">Shipping<input class="input" id="saleShipping" type="number" min="0" step="0.01" value="0"></label>
+          <label class="field-label">Sale price / card (AUD)<input class="input" id="salePrice" type="number" min="0" step="0.01" required></label>
+          <label class="field-label">Fees (AUD)<input class="input" id="saleFees" type="number" min="0" step="0.01" value="0"></label>
+          <label class="field-label">Shipping (AUD)<input class="input" id="saleShipping" type="number" min="0" step="0.01" value="0"></label>
         </div>
         <label class="field-label">Notes<input class="input" id="saleNotes" maxlength="300"></label>
         <button class="button" type="submit">Complete Sale</button>
@@ -361,7 +361,7 @@ function gradeLadderHtml(card) {
 
 function gradePremium(card) {
   const multiple = Number(card.unit_value) / Number(card.price);
-  if (!card.price || (card.market_currency || "USD") !== "USD" || !Number.isFinite(multiple)) return "";
+  if (!card.price || (card.market_currency || "USD") !== "AUD" || !Number.isFinite(multiple)) return "";
   return `${multiple.toFixed(1)}x the ungraded price`;
 }
 

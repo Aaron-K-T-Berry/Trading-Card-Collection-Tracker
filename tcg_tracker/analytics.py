@@ -7,14 +7,15 @@ def portfolio_breakdowns(cards):
         card
         for card in cards
         if card.get("value") is not None
-        and str(card.get("currency") or "USD").upper() == "USD"
+        and str(card.get("currency") or "USD").upper() == "AUD"
     ]
     total_value = round(sum(card.get("value") or 0 for card in priced), 2)
     total_cost = round(
         sum(
             (card.get("buy_price") or 0) * (card.get("quantity") or 1)
             for card in cards
-            if card.get("buy_price") is not None
+            if card.get("buy_price") is not None and card.get("currency") == "AUD"
+            and card.get("value") is not None
         ),
         2,
     )
@@ -24,7 +25,7 @@ def portfolio_breakdowns(cards):
         groups = defaultdict(lambda: {"value": 0.0, "cards": 0})
         for card in cards:
             label = str(card.get(key) or "Unknown")
-            if str(card.get("currency") or "USD").upper() == "USD":
+            if str(card.get("currency") or "USD").upper() == "AUD":
                 groups[label]["value"] += card.get("value") or 0
             groups[label]["cards"] += card.get("quantity") or 1
         rows = [
@@ -44,12 +45,12 @@ def portfolio_breakdowns(cards):
     foreign_totals = defaultdict(float)
     for card in cards:
         currency = str(card.get("currency") or "USD").upper()
-        if currency != "USD" and card.get("value") is not None:
+        if currency != "AUD" and card.get("value") is not None:
             foreign_totals[currency] += card.get("value") or 0
     return {
         "total_value": total_value,
         "total_cost": total_cost,
-        "unrealized_profit": round(total_value - total_cost, 2),
+        "unrealized_profit": round(sum(card.get("profit_loss") or 0 for card in priced), 2),
         "dimensions": dimensions,
         "top_cards": top_cards,
         "top_three_pct": concentration,

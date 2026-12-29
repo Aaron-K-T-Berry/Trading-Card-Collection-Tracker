@@ -26,6 +26,19 @@ from tcg_tracker.pricing import (
 from tcg_tracker.storage import TrackerStore
 
 
+def setUpModule():
+    global exchange_patch
+    exchange_patch = patch("tcg_tracker.exchange._fetch", return_value=[
+        {"base": "AUD", "quote": "USD", "rate": 1.0, "date": "2026-01-01"},
+        {"base": "AUD", "quote": "EUR", "rate": 1.0, "date": "2026-01-01"},
+    ])
+    exchange_patch.start()
+
+
+def tearDownModule():
+    exchange_patch.stop()
+
+
 class CardLineTests(unittest.TestCase):
     def test_parse_collection_line_reads_quantity_finish_and_buy_price(self):
         entry = parse_collection_line("3x Lightning Bolt #150 (Foil) [LP] | 1.50", "MTG")
@@ -369,7 +382,7 @@ class PricingHelperTests(unittest.TestCase):
             store = TrackerStore(tmp)
             store.card_file("MTG").write_text("Test Card\n", encoding="utf-8")
             card = store.load_state()["cards"][0]
-            card.update({"price": 10.0, "unit_value": 10.0, "value": 10.0, "stale": False})
+            card.update({"price": 10.0, "unit_value": 10.0, "value": 10.0, "stale": False, "currency": "AUD", "market_currency": "AUD"})
             store.save_state({"last_updated": "2026-07-28", "cards": [card], "failures": []})
 
             with (
@@ -389,7 +402,7 @@ class PricingHelperTests(unittest.TestCase):
                 "Settle the Wreckage # 2372\n", encoding="utf-8"
             )
             card = store.load_state()["cards"][0]
-            card.update({"price": 10.0, "unit_value": 10.0, "value": 10.0, "stale": False})
+            card.update({"price": 10.0, "unit_value": 10.0, "value": 10.0, "stale": False, "currency": "AUD", "market_currency": "AUD"})
             store.save_state({"last_updated": "2026-07-28", "cards": [card], "failures": []})
             fuzzy_printing = {
                 "name": "Settle the Wreckage",

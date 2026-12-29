@@ -53,6 +53,19 @@ def comic_page(series_slug="sample-hero", rows=None):
     """
 
 
+def setUpModule():
+    global exchange_patch
+    exchange_patch = patch("tcg_tracker.exchange._fetch", return_value=[
+        {"base": "AUD", "quote": "USD", "rate": 1.0, "date": "2026-01-01"},
+        {"base": "AUD", "quote": "EUR", "rate": 1.0, "date": "2026-01-01"},
+    ])
+    exchange_patch.start()
+
+
+def tearDownModule():
+    exchange_patch.stop()
+
+
 class ComicGradeTests(unittest.TestCase):
     def test_comic_grades_use_the_comic_scale_and_label_types(self):
         self.assertEqual(make_slab("cgc", "9", game="CMC").grade, "9.0")
@@ -163,13 +176,13 @@ class ComicRefreshTests(unittest.TestCase):
 
     def test_raw_comic_uses_the_ungraded_price(self):
         card, _ = self.fetch(f"{COMIC_LINE} | 25.00")
-        self.assertEqual((card["value"], card["profit_loss"], card["graded_basis"]), (40.0, 15.0, ""))
+        self.assertEqual((card["value"], card["profit_loss"], card["graded_basis"]), (40.0, None, ""))
 
     def test_slab_is_priced_from_the_same_page(self):
         card, request = self.fetch(f"2x {COMIC_LINE} {{CGC 9.8}} | 1000.00")
         self.assertEqual(request.call_count, 1)
         self.assertEqual((card["unit_value"], card["value"], card["graded_basis"]), (1250.5, 2501.0, "market"))
-        self.assertEqual(card["profit_loss"], 501.0)
+        self.assertIsNone(card["profit_loss"])
 
     def test_own_value_wins(self):
         card, _ = self.fetch(f"{COMIC_LINE} {{CGC 9.8 SIGNATURE = 2000}}")

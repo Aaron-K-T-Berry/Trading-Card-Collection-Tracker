@@ -25,6 +25,7 @@ from tcg_tracker.analytics import (
     portfolio_breakdowns,
     transaction_summary,
 )
+from tcg_tracker.exchange import to_aud
 from tcg_tracker.grading import grade_options, make_slab
 from tcg_tracker.importer import parse_collection_csv
 from tcg_tracker.pricing import fetch_graded_price, search_cards
@@ -52,10 +53,10 @@ def create_app(config=None):
     refresh_manager = RefreshManager(store)
 
     @app.template_filter("money")
-    def money_filter(value, currency="USD"):
+    def money_filter(value, currency="AUD"):
         if value is None:
             return "N/A"
-        symbol = {"USD": "$", "EUR": "€", "GBP": "£"}.get(str(currency).upper(), "")
+        symbol = {"AUD": "A$", "USD": "US$", "EUR": "€", "GBP": "£"}.get(str(currency).upper(), "")
         return f"{symbol}{float(value):,.2f}"
 
     @app.before_request
@@ -210,7 +211,15 @@ def create_app(config=None):
             card = store.card_detail(result["card_id"])
             if card["grader"] and card["graded_value"] is None and not app.config["DISABLE_NETWORK"]:
                 try:
-                    store.set_graded_price(result["card_id"], fetch_graded_price(card, retries=0))
+                    price = fetch_graded_price(card, retries=0)
+                    # Comic grade ladders are already converted with the raw price.
+                    if (card["game"] != "CMC" or not card.get("grade_prices")) and price.get("graded_market") is not None:
+                        if card.get("market_currency") != "AUD" or not card.get("exchange_rates"):
+                            raise ValueError("Refresh exchange rates before pricing this slab")
+                        price["graded_market"] = to_aud(
+                            price["graded_market"], "USD", card["exchange_rates"]
+                        )
+                    store.set_graded_price(result["card_id"], price)
                 except (OSError, ValueError):
                     app.logger.warning("Graded price lookup failed; the next refresh will retry")
             return jsonify(result)
@@ -396,13 +405,13 @@ def dashboard_context(store):
     total_value = sum(
         card.get("value") or 0
         for card in cards
-        if str(card.get("currency") or "USD").upper() == "USD"
+        if str(card.get("currency") or "USD").upper() == "AUD"
     )
     profit_loss = sum(
         card.get("profit_loss") or 0
         for card in cards
         if card.get("profit_loss") is not None
-        and str(card.get("currency") or "USD").upper() == "USD"
+        and str(card.get("currency") or "USD").upper() == "AUD"
     )
     history = store.read_history()
     status = store.data_status()
@@ -417,6 +426,7 @@ def dashboard_context(store):
     )
     return {
         "cards": cards,
+        "exchange_rate_stale": bool(state.get("exchange_rate_stale")),
         "history": history,
         "status": status,
         "total_value": round(total_value, 2),
@@ -464,7 +474,7 @@ def history_trend(history):
 
 def top_card_snapshot(cards):
     for card in cards:
-        if card.get("value") is not None:
+        if card.get("value") is not None and card.get("currency") == "AUD":
             return {
                 "name": card.get("name", "Unknown card"),
                 "value": round(card.get("value") or 0, 2),
@@ -478,7 +488,7 @@ def closest_wishlist_snapshot(wishlist):
     for item in wishlist:
         current = item.get("current_price")
         target = item.get("target_price")
-        if not isinstance(current, (int, float)) or not isinstance(target, (int, float)):
+        if item.get("currency") != "AUD" or not isinstance(current, (int, float)) or not isinstance(target, (int, float)):
             continue
         wants_above = str(item.get("operator") or "<").startswith(">")
         gap = target - current if wants_above else current - target

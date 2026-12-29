@@ -12,6 +12,7 @@ from tcg.config import (
     WISHLIST_FILE,
 )
 from tcg_tracker.core import parse_collection_line
+from tcg_tracker.exchange import convert_card
 from tcg_tracker.pricing import fetch_entry, price_to_float
 
 
@@ -26,6 +27,9 @@ def parse_wishlist_entry(line):
         line = line[5:].strip()
     elif line.upper().startswith('[PKM]'):
         game = 'PKM'
+        line = line[5:].strip()
+    elif line.upper().startswith('[CMC]'):
+        game = 'CMC'
         line = line[5:].strip()
     if '|' not in line:
         return None
@@ -90,7 +94,7 @@ def _save_wishlist_cache(items):
         print(f"Error saving wishlist cache: {e}")
 
 
-def process_wishlist():
+def process_wishlist(rates=None, rate_stale=False):
     """Fetch prices for all wishlist entries, return list of deal dicts."""
     if not os.path.exists(WISHLIST_FILE):
         return []
@@ -119,6 +123,8 @@ def process_wishlist():
         try:
             card_entry = parse_collection_line(entry['card_line'], entry['game'])
             data = fetch_entry(card_entry)
+            if rates is not None:
+                data = convert_card(data, rates, rate_stale)
         except Exception as exc:
             print(f"[{entry['game']}] Error fetching {entry['card_line']}: {exc}")
             data = None
@@ -165,6 +171,7 @@ def process_wishlist():
             'target_label': _price_label(op, target),
             'operator': op,
             'current_price': current if current != 'N/A' else None,
+            'currency': data.get('currency', 'USD'),
             'set': data.get('set', ''),
             'image': data.get('image', ''),
             'uri': data.get('uri', '#'),

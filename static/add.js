@@ -77,7 +77,7 @@ function renderResults(cards) {
         <p>${escapeHtml(card.set || "Set unknown")}</p>
       </span>
       <span>
-        <strong>${formatPrice(card.price)}</strong>
+        <strong>${window.tcgMoney(card.price, card.currency || "USD")}</strong>
         <span class="badge badge-${window.tcgEscapeAttr(card.game)}">${escapeHtml(card.game)}</span>
       </span>
     `;

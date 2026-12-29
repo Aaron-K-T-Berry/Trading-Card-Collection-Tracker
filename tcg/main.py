@@ -18,6 +18,7 @@ from tcg.notify import send_deal_alert
 from tcg.report import generate_html_report, write_excel
 from tcg.wishlist import process_wishlist
 from tcg_tracker.core import update_history
+from tcg_tracker.exchange import daily_rates
 from tcg_tracker.storage import TrackerStore
 
 
@@ -96,12 +97,13 @@ def _run_locked(store, started_at):
         message="Refreshing scheduled collection",
         started_at=started_at,
     )
+    rates, rate_stale = daily_rates(store.data_dir / "exchange_rates.json")
     last_run_prices = _load_json(LAST_RUN_PRICES)
     last_run_data = _load_json(LAST_RUN_DATA)
 
     # Single collection file — lines may be tagged [MTG]/[YGO]/[PKM]; default is MTG.
     all_data, all_attempted_keys = process_file(
-        COLLECTION_FILE, 'MTG', last_run_prices, last_run_data
+        COLLECTION_FILE, 'MTG', last_run_prices, last_run_data, rates, rate_stale
     )
 
     total_collection_value = sum(item['sort_val'] for item in all_data if item['sort_val'] > 0)
@@ -144,7 +146,7 @@ def _run_locked(store, started_at):
         message="Refreshing scheduled wishlist",
         started_at=started_at,
     )
-    deals = process_wishlist()
+    deals = process_wishlist(rates, rate_stale)
     send_deal_alert(deals)
 
     today = datetime.now().strftime('%Y-%m-%d')
@@ -189,7 +191,7 @@ def _run_locked(store, started_at):
     merged_run_data.update(new_run_data)
     _save_json(LAST_RUN_DATA, merged_run_data, indent=2)
 
-    state = store.publish_scheduled_refresh(all_data)
+    state = store.publish_scheduled_refresh(all_data, rate_stale=rate_stale)
     completed_at = datetime.now(timezone.utc).isoformat(timespec='seconds')
     _save_scheduled_status(
         store,
