@@ -382,8 +382,10 @@ def create_app(config=None):
         if not upload:
             return jsonify({"error": "Choose a backup ZIP"}), 400
         try:
-            store.save_backup_snapshot("pre-restore")
-            result = store.restore_backup(upload.read())
+            content = upload.read()
+            with store.locked():  # No write may land between the snapshot and the restore.
+                store.save_backup_snapshot("pre-restore")
+                result = store.restore_backup(content)
         except (ValueError, OSError) as exc:
             return jsonify({"error": str(exc)}), 400
         return jsonify(result)

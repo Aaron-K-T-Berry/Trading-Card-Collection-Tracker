@@ -2,12 +2,12 @@ import csv
 import hashlib
 import html
 import io
-import os
 import re
 from dataclasses import dataclass
 from datetime import date, datetime
 from pathlib import Path
 
+from .files import durable_write
 from .grading import Slab, slab_fields, split_slab
 
 FINISH_LABELS = {
@@ -265,9 +265,6 @@ def _read_history_rows(history_path):
 
 
 def _write_history_rows(history_path, rows):
-    history_path.parent.mkdir(parents=True, exist_ok=True)
     buffer = io.StringIO(newline="")
     csv.writer(buffer, lineterminator="\n").writerows(rows)
-    temp_path = history_path.with_suffix(history_path.suffix + ".tmp")
-    temp_path.write_bytes(buffer.getvalue().encode("utf-8"))
-    os.replace(temp_path, history_path)
+    durable_write(history_path, buffer.getvalue().encode("utf-8"))

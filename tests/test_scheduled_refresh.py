@@ -282,7 +282,7 @@ class ScheduledRefreshIntegrationTests(unittest.TestCase):
                     encoding="utf-8",
                 )
 
-            def refresh_wishlist(*_args):
+            def refresh_wishlist(*_args, lock=None):
                 store.save_wishlist_cache(
                     [
                         {

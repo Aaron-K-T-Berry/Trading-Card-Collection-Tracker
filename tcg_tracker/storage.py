@@ -8,8 +8,10 @@ import zipfile
 from contextlib import contextmanager
 from dataclasses import replace
 from datetime import date, datetime, timezone
+from functools import wraps
 from pathlib import Path
 
+from . import files
 from .core import (
     apply_valuation,
     build_card_line,
@@ -60,13 +62,41 @@ BACKUP_FILES = {
 }
 
 
+def _atomic(method):
+    """Run a mutating method under the data lock, publishing its writes together."""
+
+    @wraps(method)
+    def wrapper(self, *args, **kwargs):
+        with self.transaction():
+            return method(self, *args, **kwargs)
+
+    return wrapper
+
+
+def _consistent(method):
+    """Keep writers out while a method reads several files."""
+
+    @wraps(method)
+    def wrapper(self, *args, **kwargs):
+        with self.locked():
+            return method(self, *args, **kwargs)
+
+    return wrapper
+
+
 class TrackerStore:
     def __init__(self, data_dir, collection_file=None):
         self.data_dir = Path(data_dir)
-        self.data_dir.mkdir(parents=True, exist_ok=True)
+        files.ensure_directory(self.data_dir)
         self.collection_file = collection_file or os.environ.get("TCG_TRACKER_COLLECTION_FILE")
-        with self.data_lock(lock_name=".transaction-operation.lock"):
-            self._recover_transaction_operation()
+        with self.locked():
+            pass  # Taking the lock finishes any interrupted change.
+
+    def locked(self):
+        return files.locked(self.data_dir)
+
+    def transaction(self):
+        return files.transaction(self.data_dir)
 
     @property
     def state_path(self):
@@ -125,7 +155,7 @@ class TrackerStore:
         if self.collection_file:
             return self.data_dir / self.collection_file
         legacy_path = self.data_dir / LEGACY_COLLECTION_FILE
-        return legacy_path if legacy_path.exists() else None
+        return legacy_path if self._exists(legacy_path) else None
 
     def card_file(self, game):
         return self.data_dir / GAME_FILES[self.normalize_game(game)]
@@ -138,6 +168,7 @@ class TrackerStore:
             if not game_filter or row["game"] == game_filter
         ]
 
+    @_atomic
     def add_card(self, game, card_line, quantity=1, finish="regular", buy_price="", condition="", slab=None):
         if slab and slab.cert and int(quantity or 1) != 1:
             raise ValueError("A cert number belongs to a single card. Add one copy at a time.")
@@ -148,17 +179,16 @@ class TrackerStore:
         if path.name == LEGACY_COLLECTION_FILE and normalized_game != "MTG":
             file_line = f"[{normalized_game}] {new_line}"
 
-        with self.data_lock():
-            existing = self._read_file_lines(path)
-            active = {line.strip().lower() for line in existing if line.strip()}
-            if file_line.lower() in active:
-                return {
-                    "status": "duplicate",
-                    "line": file_line,
-                    "card_id": card_identity(normalized_game, new_line),
-                }
-            existing.append(file_line)
-            self._write_lines(path, existing)
+        existing = self._read_file_lines(path)
+        active = {line.strip().lower() for line in existing if line.strip()}
+        if file_line.lower() in active:
+            return {
+                "status": "duplicate",
+                "line": file_line,
+                "card_id": card_identity(normalized_game, new_line),
+            }
+        existing.append(file_line)
+        self._write_lines(path, existing)
 
         card_id = card_identity(normalized_game, new_line)
         self.save_state(self.load_state())
@@ -178,6 +208,7 @@ class TrackerStore:
             )
         return {"status": "added", "line": file_line, "card_id": card_id}
 
+    @_atomic
     def update_card(self, card_id, payload):
         row = self._find_collection_row(card_id)
         entry = row["entry"]
@@ -193,10 +224,9 @@ class TrackerStore:
         if row["path"].name == LEGACY_COLLECTION_FILE and row["game"] != "MTG":
             file_line = f"[{row['game']}] {replacement}"
 
-        with self.data_lock():
-            lines = self._read_file_lines(row["path"])
-            lines[row["index"]] = file_line
-            self._write_lines(row["path"], lines)
+        lines = self._read_file_lines(row["path"])
+        lines[row["index"]] = file_line
+        self._write_lines(row["path"], lines)
 
         new_id = card_identity(row["game"], replacement)
         source_changed = entry.name != card_line or entry.finish != finish
@@ -235,6 +265,7 @@ class TrackerStore:
         self.save_state(state if state else self.load_state())
         return {"status": "updated", "card_id": new_id, "line": file_line}
 
+    @_atomic
     def grade_card(self, card_id, payload):
         """Grade, regrade, revalue, or crack out copies of a card.
 
@@ -268,43 +299,42 @@ class TrackerStore:
                 entry.name, quantity, entry.finish, buy_price, entry.condition, line_slab
             )
 
-        with self.data_lock():
-            row = self._find_collection_row(card_id)
-            twin = None
-            for other in self._collection_rows():
-                if other["index"] == row["index"] and other["path"] == row["path"]:
-                    continue
-                other_entry = other["entry"]
-                if (
-                    slab
-                    and slab.cert
-                    and other_entry.slab
-                    and (other_entry.slab.grader, other_entry.slab.cert) == (slab.grader, slab.cert)
-                ):
-                    raise ValueError(f"{slab.grader} cert {slab.cert} is already in your collection")
-                if other["path"] == row["path"] and replace(
-                    other_entry, raw_line="", quantity=1
-                ) == replace(entry, raw_line="", quantity=1, slab=slab):
-                    twin = other
+        row = self._find_collection_row(card_id)
+        twin = None
+        for other in self._collection_rows():
+            if other["index"] == row["index"] and other["path"] == row["path"]:
+                continue
+            other_entry = other["entry"]
+            if (
+                slab
+                and slab.cert
+                and other_entry.slab
+                and (other_entry.slab.grader, other_entry.slab.cert) == (slab.grader, slab.cert)
+            ):
+                raise ValueError(f"{slab.grader} cert {slab.cert} is already in your collection")
+            if other["path"] == row["path"] and replace(
+                other_entry, raw_line="", quantity=1
+            ) == replace(entry, raw_line="", quantity=1, slab=slab):
+                twin = other
 
-            remaining = entry.quantity - copies
-            graded_line = line_for(copies + (twin["entry"].quantity if twin else 0), slab)
-            remaining_line = line_for(remaining, entry.slab) if remaining else None
-            prefix = (
-                f"[{row['game']}] "
-                if row["path"].name == LEGACY_COLLECTION_FILE and row["game"] != "MTG"
-                else ""
-            )
-            lines = self._read_file_lines(row["path"])
-            if twin:
-                lines[twin["index"]] = prefix + graded_line
-                lines[row["index"]] = prefix + remaining_line if remaining_line else None
-            elif remaining_line:
-                lines[row["index"]] = prefix + remaining_line
-                lines.append(prefix + graded_line)
-            else:
-                lines[row["index"]] = prefix + graded_line
-            self._write_lines(row["path"], [line for line in lines if line is not None])
+        remaining = entry.quantity - copies
+        graded_line = line_for(copies + (twin["entry"].quantity if twin else 0), slab)
+        remaining_line = line_for(remaining, entry.slab) if remaining else None
+        prefix = (
+            f"[{row['game']}] "
+            if row["path"].name == LEGACY_COLLECTION_FILE and row["game"] != "MTG"
+            else ""
+        )
+        lines = self._read_file_lines(row["path"])
+        if twin:
+            lines[twin["index"]] = prefix + graded_line
+            lines[row["index"]] = prefix + remaining_line if remaining_line else None
+        elif remaining_line:
+            lines[row["index"]] = prefix + remaining_line
+            lines.append(prefix + graded_line)
+        else:
+            lines[row["index"]] = prefix + graded_line
+        self._write_lines(row["path"], [line for line in lines if line is not None])
 
         if remaining_line:
             self._move_card_history(row["game"], entry.raw_line, remaining_line)
@@ -326,6 +356,7 @@ class TrackerStore:
             "card_id": card_identity(row["game"], graded_line),
         }
 
+    @_atomic
     def set_graded_price(self, card_id, price):
         """Save a looked-up graded price without waiting for the next refresh."""
         state = self.load_state()
@@ -356,12 +387,12 @@ class TrackerStore:
         if changed:
             self._write_json(self.card_history_path, history)
 
+    @_atomic
     def delete_card(self, card_id):
         row = self._find_collection_row(card_id)
-        with self.data_lock():
-            lines = self._read_file_lines(row["path"])
-            del lines[row["index"]]
-            self._write_lines(row["path"], lines)
+        lines = self._read_file_lines(row["path"])
+        del lines[row["index"]]
+        self._write_lines(row["path"], lines)
         state = self._read_json(self.state_path, {})
         state["cards"] = [
             card
@@ -372,18 +403,15 @@ class TrackerStore:
         self.save_state(state)
         return {"status": "removed", "card_id": card_id}
 
+    @_atomic
     def sell_card(self, card_id, quantity, unit_price, fees=0, shipping=0, notes="", external_reference=""):
-        with self._transaction_operation():
-            reference = str(external_reference or "").strip()
-            if reference:
-                for transaction in self.list_transactions(limit=0):
-                    if transaction.get("type") == "sale" and transaction.get("external_reference") == reference:
-                        if transaction.get("card_id") != card_id:
-                            raise ValueError("Reference already belongs to another sale")
-                        return transaction
-            return self._sell_card(card_id, quantity, unit_price, fees, shipping, notes, reference)
-
-    def _sell_card(self, card_id, quantity, unit_price, fees, shipping, notes, reference):
+        reference = str(external_reference or "").strip()
+        if reference:
+            for transaction in self._all_transactions():
+                if transaction.get("type") == "sale" and transaction.get("external_reference") == reference:
+                    if transaction.get("card_id") != card_id:
+                        raise ValueError("Reference already belongs to another sale")
+                    return transaction
         row = self._find_collection_row(card_id)
         entry = row["entry"]
         quantity = int(quantity or 0)
@@ -420,50 +448,50 @@ class TrackerStore:
             self.update_card(card_id, {"quantity": entry.quantity - quantity})
         return transaction
 
+    @_atomic
     def return_sale(self, transaction_id, quantity, refund_amount, notes=""):
-        with self._transaction_operation():
-            transactions = self.list_transactions(limit=0)
-            sale = next((item for item in transactions if item.get("transaction_id") == transaction_id and item.get("type") == "sale"), None)
-            if not sale:
-                raise KeyError("Sale not found")
-            if not sale.get("source_line"):
-                raise ValueError("Sale does not contain the original card line")
-            quantity = int(quantity or 0)
-            returned = sum(item.get("quantity", 0) for item in transactions if item.get("type") == "refund" and item.get("sale_id") == transaction_id)
-            if quantity < 1 or quantity > sale["quantity"] - returned:
-                raise ValueError("Return quantity exceeds the remaining sale quantity")
-            refund_amount = float(refund_amount)
-            if not math.isfinite(refund_amount) or refund_amount < 0:
-                raise ValueError("Refund amount must be a non-negative number")
-            original = parse_collection_line(sale["source_line"], sale["game"])
-            def line_for(entry, count):
-                return build_card_line(entry.name, count, entry.finish, entry.buy_price, entry.condition, entry.slab)
-            target = line_for(original, 1)
-            with self.data_lock():
-                matching = [row for row in self._collection_rows() if row["game"] == sale["game"] and line_for(row["entry"], 1) == target]
-                if len(matching) > 1:
-                    raise ValueError("Multiple matching collection lines; resolve them before returning")
-                if matching:
-                    row = matching[0]
-                    lines = self._read_file_lines(row["path"])
-                    replacement = line_for(original, row["entry"].quantity + quantity)
-                    if row["path"].name == LEGACY_COLLECTION_FILE and row["game"] != "MTG":
-                        replacement = f"[{row['game']}] {replacement}"
-                    lines[row["index"]] = replacement
-                    self._write_lines(row["path"], lines)
-                else:
-                    path = self.unified_collection_path or self.card_file(sale["game"])
-                    lines = self._read_file_lines(path)
-                    replacement = line_for(original, quantity)
-                    if path.name == LEGACY_COLLECTION_FILE and sale["game"] != "MTG":
-                        replacement = f"[{sale['game']}] {replacement}"
-                    lines.append(replacement)
-                    self._write_lines(path, lines)
-            self.save_state(self.load_state())
-            return self.add_transaction({"type": "refund", "sale_id": transaction_id, "game": sale["game"],
-                                         "name": sale["name"], "quantity": quantity,
-                                         "refund_amount": round(refund_amount, 2), "notes": str(notes or "").strip()})
+        transactions = self._all_transactions()
+        sale = next((item for item in transactions if item.get("transaction_id") == transaction_id and item.get("type") == "sale"), None)
+        if not sale:
+            raise KeyError("Sale not found")
+        if not sale.get("source_line"):
+            raise ValueError("Sale does not contain the original card line")
+        quantity = int(quantity or 0)
+        returned = sum(item.get("quantity", 0) for item in transactions if item.get("type") == "refund" and item.get("sale_id") == transaction_id)
+        if quantity < 1 or quantity > sale["quantity"] - returned:
+            raise ValueError("Return quantity exceeds the remaining sale quantity")
+        refund_amount = float(refund_amount)
+        if not math.isfinite(refund_amount) or refund_amount < 0:
+            raise ValueError("Refund amount must be a non-negative number")
+        original = parse_collection_line(sale["source_line"], sale["game"])
+        def line_for(entry, count):
+            return build_card_line(entry.name, count, entry.finish, entry.buy_price, entry.condition, entry.slab)
+        target = line_for(original, 1)
+        matching = [row for row in self._collection_rows() if row["game"] == sale["game"] and line_for(row["entry"], 1) == target]
+        if len(matching) > 1:
+            raise ValueError("Multiple matching collection lines; resolve them before returning")
+        if matching:
+            row = matching[0]
+            lines = self._read_file_lines(row["path"])
+            replacement = line_for(original, row["entry"].quantity + quantity)
+            if row["path"].name == LEGACY_COLLECTION_FILE and row["game"] != "MTG":
+                replacement = f"[{row['game']}] {replacement}"
+            lines[row["index"]] = replacement
+            self._write_lines(row["path"], lines)
+        else:
+            path = self.unified_collection_path or self.card_file(sale["game"])
+            lines = self._read_file_lines(path)
+            replacement = line_for(original, quantity)
+            if path.name == LEGACY_COLLECTION_FILE and sale["game"] != "MTG":
+                replacement = f"[{sale['game']}] {replacement}"
+            lines.append(replacement)
+            self._write_lines(path, lines)
+        self.save_state(self.load_state())
+        return self.add_transaction({"type": "refund", "sale_id": transaction_id, "game": sale["game"],
+                                     "name": sale["name"], "quantity": quantity,
+                                     "refund_amount": round(refund_amount, 2), "notes": str(notes or "").strip()})
 
+    @_atomic
     def archive_card(self, card_id, notes=""):
         row = self._find_collection_row(card_id)
         entry = row["entry"]
@@ -480,6 +508,7 @@ class TrackerStore:
         self.delete_card(card_id)
         return transaction
 
+    @_consistent
     def card_detail(self, card_id):
         state = self.load_state()
         card = next((item for item in state.get("cards", []) if item.get("card_id") == card_id), None)
@@ -491,8 +520,9 @@ class TrackerStore:
         detail["history"] = self.card_history_for(card)
         return detail
 
+    @_consistent
     def load_state(self):
-        if self.state_path.exists():
+        if self._exists(self.state_path):
             state = self._read_json(self.state_path, {})
         else:
             state = self._load_legacy_state() or {"last_updated": None, "cards": [], "failures": []}
@@ -505,7 +535,8 @@ class TrackerStore:
     def save_state(self, state):
         self._write_json(self.state_path, state)
 
-    def publish_scheduled_refresh(self, items, today=None, rate_stale=False):
+    @_atomic
+    def publish_scheduled_refresh(self, items, today=None, rate_stale=False, attempted_keys=None):
         """Publish legacy scheduled results as the dashboard's canonical snapshot."""
         refresh_day = today or date.today()
         entries = self.read_entries()
@@ -529,6 +560,10 @@ class TrackerStore:
                 else:
                     card["price_as_of"] = refresh_day.isoformat()
                 card["stale"] = bool(result.get("stale"))
+            elif previous and attempted_keys is not None and card_key not in attempted_keys:
+                # Added or changed while the refresh was fetching: keep what is current.
+                cards.append(previous)
+                continue
             else:
                 card = dict(previous) if previous else entry_to_card(entry)
                 card.update(
@@ -571,10 +606,10 @@ class TrackerStore:
         return state
 
     def read_history(self):
-        if not self.history_path.exists():
+        if not self._exists(self.history_path):
             return []
         rows = []
-        for line in self.history_path.read_text(encoding="utf-8").splitlines():
+        for line in self._read_file_lines(self.history_path):
             parts = [part.strip() for part in line.split(",")]
             if len(parts) < 2:
                 continue
@@ -584,6 +619,7 @@ class TrackerStore:
                 continue
         return rows
 
+    @_atomic
     def update_history_point(self, day, value):
         datetime.strptime(day, "%Y-%m-%d")
         rows = self.read_history()
@@ -598,6 +634,7 @@ class TrackerStore:
         self._write_history(rows)
         return {"status": "updated", "date": day}
 
+    @_atomic
     def delete_history_point(self, day):
         rows = self.read_history()
         filtered = [row for row in rows if row["date"] != day]
@@ -609,6 +646,7 @@ class TrackerStore:
     def read_card_history(self):
         return self._read_json(self.card_history_path, {})
 
+    @_atomic
     def save_card_history(self, cards, today=None, retention_days=365):
         history = self.read_card_history()
         prices = {}
@@ -636,8 +674,9 @@ class TrackerStore:
                     break
         return rows
 
+    @_consistent
     def read_wishlist(self, limit=8):
-        if not self.wishlist_path.exists():
+        if not self._exists(self.wishlist_path):
             return []
         cache = self._wishlist_cache_by_key()
         settings = self._read_json(self.wishlist_settings_path, {})
@@ -679,6 +718,12 @@ class TrackerStore:
                 break
         return items
 
+    def wishlist_target(self, raw_line):
+        """Return the operator and price written on a wishlist line."""
+        _game, body = self._split_game_prefix(raw_line)
+        return self._parse_wishlist_target(self._split_wishlist_target(body)[1])
+
+    @_atomic
     def add_wishlist(self, game, card_line, operator, target_price, alert_enabled=True):
         game = self.normalize_game(game)
         card_line = " ".join(str(card_line or "").split())
@@ -691,13 +736,13 @@ class TrackerStore:
             return {"status": "duplicate", "wishlist_id": wishlist_id}
         prefix = "" if game == "MTG" else f"[{game}] "
         line = f"{prefix}{card_line} | {operator} {target_price:.2f}"
-        with self.data_lock():
-            lines = self._read_file_lines(self.wishlist_path)
-            lines.append(line)
-            self._write_lines(self.wishlist_path, lines)
+        lines = self._read_file_lines(self.wishlist_path)
+        lines.append(line)
+        self._write_lines(self.wishlist_path, lines)
         self._set_wishlist_setting(wishlist_id, alert_enabled)
         return {"status": "added", "wishlist_id": wishlist_id, "line": line}
 
+    @_atomic
     def update_wishlist(self, wishlist_id, payload):
         row = self._find_wishlist_row(wishlist_id)
         game = self.normalize_game(payload.get("game", row["game"]))
@@ -708,10 +753,9 @@ class TrackerStore:
         target_price = float(payload.get("target_price", row["target_price"]))
         prefix = "" if game == "MTG" else f"[{game}] "
         replacement = f"{prefix}{card_line} | {operator} {target_price:.2f}"
-        with self.data_lock():
-            lines = self._read_file_lines(self.wishlist_path)
-            lines[row["index"]] = replacement
-            self._write_lines(self.wishlist_path, lines)
+        lines = self._read_file_lines(self.wishlist_path)
+        lines[row["index"]] = replacement
+        self._write_lines(self.wishlist_path, lines)
         new_id = self._wishlist_id(game, card_line)
         settings = self._read_json(self.wishlist_settings_path, {})
         old = settings.pop(wishlist_id, {})
@@ -720,12 +764,12 @@ class TrackerStore:
         self._write_json(self.wishlist_settings_path, settings)
         return {"status": "updated", "wishlist_id": new_id, "line": replacement}
 
+    @_atomic
     def delete_wishlist(self, wishlist_id):
         row = self._find_wishlist_row(wishlist_id)
-        with self.data_lock():
-            lines = self._read_file_lines(self.wishlist_path)
-            del lines[row["index"]]
-            self._write_lines(self.wishlist_path, lines)
+        lines = self._read_file_lines(self.wishlist_path)
+        del lines[row["index"]]
+        self._write_lines(self.wishlist_path, lines)
         settings = self._read_json(self.wishlist_settings_path, {})
         settings.pop(wishlist_id, None)
         self._write_json(self.wishlist_settings_path, settings)
@@ -735,6 +779,7 @@ class TrackerStore:
         payload = {"last_updated": (today or date.today()).isoformat(), "items": items}
         self._write_json(self.wishlist_cache_path, payload)
 
+    @_atomic
     def record_deal_notifications(self, previous_items, current_items):
         previous = {item.get("wishlist_id"): bool(item.get("is_deal")) for item in previous_items}
         created = []
@@ -758,11 +803,22 @@ class TrackerStore:
         rows.sort(key=lambda item: item.get("created_at", ""), reverse=True)
         return rows[:limit] if limit else rows
 
+    def _all_transactions(self):
+        """Read strictly: treating a damaged log as empty would erase it and repeat sales."""
+        content = self._read_bytes(self.transactions_path)
+        if content is None:
+            return []
+        try:
+            return json.loads(content.decode("utf-8"))
+        except ValueError:
+            raise RuntimeError("The transaction log is unreadable; restore it from a backup") from None
+
+    @_atomic
     def add_transaction(self, payload):
         transaction = dict(payload)
         transaction.setdefault("transaction_id", uuid.uuid4().hex[:16])
         transaction.setdefault("created_at", _utc_now())
-        rows = self._read_json(self.transactions_path, [])
+        rows = self._all_transactions()
         rows.append(transaction)
         self._write_json(self.transactions_path, rows)
         return transaction
@@ -772,6 +828,7 @@ class TrackerStore:
         rows.sort(key=lambda item: item.get("created_at", ""), reverse=True)
         return rows[:limit]
 
+    @_atomic
     def add_notification(self, category, title, message, entity_id=""):
         item = {
             "notification_id": uuid.uuid4().hex[:16],
@@ -870,6 +927,7 @@ class TrackerStore:
             return False
         return True
 
+    @_consistent
     def create_backup(self):
         buffer = io.BytesIO()
         with zipfile.ZipFile(buffer, "w", zipfile.ZIP_DEFLATED) as archive:
@@ -883,22 +941,24 @@ class TrackerStore:
         buffer.seek(0)
         return buffer
 
+    @_consistent
     def save_backup_snapshot(self, label="automatic", keep=14):
         if not any((self.data_dir / name).exists() for name in BACKUP_FILES):
             return None
-        self.backups_path.mkdir(parents=True, exist_ok=True)
+        files.ensure_directory(self.backups_path)
         stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
         path = self.backups_path / f"tcg-tracker-{label}-{stamp}.zip"
-        self._atomic_write_bytes(path, self.create_backup().getvalue())
+        files.durable_write(path, self.create_backup().getvalue())
         backups = sorted(self.backups_path.glob("tcg-tracker-*.zip"), reverse=True)
         for old_path in backups[keep:]:
             old_path.unlink(missing_ok=True)
         return path
 
+    @_consistent
     def ensure_daily_backup(self):
         if not any((self.data_dir / name).exists() for name in BACKUP_FILES):
             return None
-        self.backups_path.mkdir(parents=True, exist_ok=True)
+        files.ensure_directory(self.backups_path)
         today_key = date.today().strftime("%Y%m%d")
         existing = list(self.backups_path.glob(f"tcg-tracker-daily-{today_key}-*.zip"))
         return existing[0] if existing else self.save_backup_snapshot("daily")
@@ -917,6 +977,7 @@ class TrackerStore:
             )
         return rows
 
+    @_atomic
     def restore_backup(self, raw_bytes):
         if len(raw_bytes) > 25 * 1024 * 1024:
             raise ValueError("Backup files must be 25 MB or smaller")
@@ -935,70 +996,6 @@ class TrackerStore:
         if not restored:
             raise ValueError("No tracker data was found in the backup")
         return {"status": "restored", "files": restored}
-
-    def _transaction_files(self):
-        paths = [self.data_dir / name for name in GAME_FILES.values()]
-        paths.extend([self.data_dir / LEGACY_COLLECTION_FILE, self.state_path,
-                      self.card_history_path, self.transactions_path])
-        if self.collection_file:
-            paths.append(self.data_dir / self.collection_file)
-        return list(dict.fromkeys(paths))
-
-    def _recover_transaction_operation(self):
-        journal = self.data_dir / ".transaction-operation.json"
-        if not journal.exists():
-            return
-        snapshots = json.loads(journal.read_text(encoding="utf-8"))
-        for path in self._transaction_files():
-            key = str(path)
-            if key not in snapshots:
-                raise RuntimeError("Transaction recovery journal does not match collection configuration")
-            content = snapshots[key]
-            if content is None:
-                path.unlink(missing_ok=True)
-            else:
-                self._atomic_write_text(path, content)
-        journal.unlink()
-
-    @contextmanager
-    def _transaction_operation(self):
-        with self.data_lock(lock_name=".transaction-operation.lock"):
-            self._recover_transaction_operation()
-            journal = self.data_dir / ".transaction-operation.json"
-            snapshots = {str(path): path.read_text(encoding="utf-8") if path.exists() else None
-                         for path in self._transaction_files()}
-            self._write_json(journal, snapshots)
-            try:
-                yield
-            except Exception:
-                self._recover_transaction_operation()
-                raise
-            else:
-                journal.unlink()
-
-    @contextmanager
-    def data_lock(self, timeout=5, lock_name=".data.lock"):
-        lock_path = self.data_dir / lock_name
-        started = time.monotonic()
-        descriptor = None
-        while descriptor is None:
-            try:
-                descriptor = os.open(lock_path, os.O_CREAT | os.O_EXCL | os.O_WRONLY)
-            except FileExistsError:
-                if time.monotonic() - started >= timeout:
-                    raise RuntimeError("Tracker data is busy; try again") from None
-                try:
-                    if time.time() - lock_path.stat().st_mtime > 60:
-                        lock_path.unlink(missing_ok=True)
-                except OSError:
-                    pass
-                time.sleep(0.05)
-        try:
-            os.write(descriptor, str(os.getpid()).encode("ascii"))
-            yield
-        finally:
-            os.close(descriptor)
-            lock_path.unlink(missing_ok=True)
 
     def _collection_rows(self):
         unified = self.unified_collection_path
@@ -1085,7 +1082,7 @@ class TrackerStore:
         return cards
 
     def _load_legacy_state(self):
-        if not self.legacy_run_data_path.exists():
+        if not self._exists(self.legacy_run_data_path):
             return None
         run_data = self._read_json(self.legacy_run_data_path, {})
         cards = []
@@ -1148,27 +1145,25 @@ class TrackerStore:
     def _atomic_write_text(self, path, text):
         self._atomic_write_bytes(path, text.encode("utf-8"))
 
-    @staticmethod
-    def _atomic_write_bytes(path, content):
-        path.parent.mkdir(parents=True, exist_ok=True)
-        temp_path = path.with_name(f".{path.name}.{uuid.uuid4().hex}.tmp")
-        temp_path.write_bytes(content)
-        os.replace(temp_path, path)
+    def _atomic_write_bytes(self, path, content):
+        files.write(self.data_dir, path, content)
 
-    @staticmethod
-    def _read_json(path, fallback):
-        if not path.exists():
-            return fallback
+    def _read_bytes(self, path):
+        return files.read(self.data_dir, path)
+
+    def _exists(self, path):
+        return self._read_bytes(path) is not None
+
+    def _read_json(self, path, fallback):
         try:
-            return json.loads(path.read_text(encoding="utf-8"))
-        except (OSError, json.JSONDecodeError):
+            content = self._read_bytes(path)
+            return fallback if content is None else json.loads(content.decode("utf-8"))
+        except (OSError, ValueError):
             return fallback
 
-    @staticmethod
-    def _read_file_lines(path):
-        if not path.exists():
-            return []
-        return path.read_text(encoding="utf-8").splitlines()
+    def _read_file_lines(self, path):
+        content = self._read_bytes(path)
+        return [] if content is None else content.decode("utf-8").splitlines()
 
     @staticmethod
     def _split_game_prefix(line):
