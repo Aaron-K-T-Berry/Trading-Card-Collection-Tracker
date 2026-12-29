@@ -79,10 +79,6 @@ def refresh_collection(store, today=None, progress=None):
             card = convert_card(fetch_entry(entry, today=refresh_day), rates, rate_stale)
         except Exception as exc:
             previous = previous_by_id.get(identity)
-            if not previous and index < len(previous_cards):
-                candidate = previous_cards[index]
-                if candidate.get("game") == entry.game:
-                    previous = candidate
             fallback = dict(previous) if previous else entry_to_card(entry)
             fallback.update(
                 {
