@@ -1,7 +1,6 @@
 import json
 import tempfile
 import unittest
-from pathlib import Path
 from unittest.mock import patch
 
 from tcg_tracker.core import card_identity
@@ -31,6 +30,20 @@ class MagicPrintingTests(unittest.TestCase):
         with patch("tcg_tracker.pricing.request_json", return_value=printing("one", "1")) as request:
             self.assertEqual(fetch_mtg("Sample # one/1")["card_line"], "Sample # one/1")
             self.assertTrue(request.call_args.args[0].endswith("/one/1"))
+
+    def test_exact_lookup_rejects_different_card_with_matching_identifier(self):
+        wrong = {**printing("one", "1"), "name": "Different card"}
+        with patch("tcg_tracker.pricing.request_json", return_value=wrong):
+            with self.assertRaisesRegex(ValueError, "card name mismatch"):
+                fetch_mtg("Sample # one/1")
+
+    def test_exact_lookup_accepts_flavor_and_face_names(self):
+        card = {**printing("one", "1"), "name": "Front // Back", "flavor_name": "Alternate",
+                "card_faces": [{"name": "Front"}, {"name": "Back"}]}
+        with patch("tcg_tracker.pricing.request_json", return_value=card):
+            for name in ("Front // Back", "alternate", "Front", "Back", "Front (Borderless)"):
+                with self.subTest(name=name):
+                    self.assertEqual(fetch_mtg(f"{name} # one/1")["card_line"], "Alternate # one/1")
 
     def test_import_set_column(self):
         row = parse_collection_csv(b"Card Name,Set Code,Collector Number\nSample,mh3,241\n")[0]

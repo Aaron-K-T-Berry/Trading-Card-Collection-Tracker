@@ -442,6 +442,13 @@ def fetch_mtg(name, finish="regular"):
             if (str(card.get("set") or "").casefold() != set_code.casefold()
                     or _normalize_mtg_collector_number(card.get("collector_number")) != collector_number):
                 raise ValueError("MTG set or collector number mismatch")
+            names = [card.get("name"), card.get("flavor_name"), card.get("printed_name")]
+            for face in card.get("card_faces") or []:
+                names.extend((face.get("name"), face.get("flavor_name"), face.get("printed_name")))
+            if lookup_name.casefold() not in {
+                _mtg_lookup_name(candidate).casefold() for candidate in names if candidate
+            }:
+                raise ValueError(f"MTG card name mismatch for {set_code}/{collector_number}: {lookup_name}")
             return scryfall_to_card(card, finish=finish)
         collector_number = _normalize_mtg_collector_number(identifier)
         query = f'name:"{lookup_name}" cn:"{collector_number}"'
