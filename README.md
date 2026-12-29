@@ -28,7 +28,7 @@ A self-hosted collection and price tracker for Magic: The Gathering, Yu-Gi-Oh!, 
 
 ## Quick Start
 
-Requirements: Python 3.10 or newer.
+Requirements: Python 3.12 (the pinned dependencies are tested on 3.12).
 
 ```powershell
 git clone https://github.com/jbright471/Trading-Card-Collection-Tracker.git
@@ -136,6 +136,26 @@ docker compose up -d --build
 The stack publishes port `8084`, mounts `./data` at `/data`, and includes a health check. In Portainer, deploy `compose.yml` as a Git-backed stack or paste its contents into the web editor.
 
 Your Docker host must allow container user `1000` to write to the mounted `data` directory. See [docs/PORTAINER.md](docs/PORTAINER.md) for deployment and scheduling details.
+
+### Fork image and upstream updates
+
+This fork publishes `ghcr.io/aaron-k-t-berry/trading-card-collection-tracker`
+from CI on pushes to `main`. Each image has a commit-SHA tag and a rolling `main` tag. Registry
+tags can be moved; use a digest for an immutable reference. After CI publishes it, pull a specific SHA tag and set
+`image:` in your stack to that reference (or use its registry digest). Keep
+`./data:/data` and the existing environment settings. The package may need to
+be made public or the host authenticated to GHCR before it can pull.
+
+To update from [upstream](https://github.com/jbright471/Trading-Card-Collection-Tracker):
+
+1. Fetch upstream into a local remote and merge its chosen commit into a branch
+   based on this fork's `main`; review conflicts and changes to deployment files.
+2. Review and deliberately update the Python base digest and pinned dependencies
+   when needed. Run `python -m unittest discover -s tests` with the pinned
+   requirements installed, and open a PR to run CI's tests and image build.
+3. After review and merge, select the new published commit-SHA image and verify
+   it on a stock instance with persistent data and `/health` before rollout.
+   Back up existing data before upgrading an instance with a collection.
 
 ## Refresh Options
 
