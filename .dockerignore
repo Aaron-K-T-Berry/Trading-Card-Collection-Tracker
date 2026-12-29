@@ -28,3 +28,8 @@ card_prices.csv
 history_graph.png
 index.html
 backups
+aud_price_history.csv
+aud_card_price_history.json
+aud_last_run_prices.json
+aud_last_run_data.json
+exchange_rates.json

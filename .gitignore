@@ -29,3 +29,8 @@ backups/
 /MY_COLLECTION_PRICES.xlsx
 /history_graph.png
 /index.html
+/aud_price_history.csv
+/aud_card_price_history.json
+/aud_last_run_prices.json
+/aud_last_run_data.json
+/exchange_rates.json
