@@ -6,6 +6,7 @@ from .grading import make_slab
 ALIASES = {
     "game": ("game", "product line", "category", "tcg"),
     "name": ("card line", "card name", "product name", "name", "card"),
+    "set": ("set", "set code", "edition code"),
     "number": ("collector number", "card number", "number", "collector #"),
     "quantity": ("quantity", "qty", "amount", "count"),
     "finish": ("finish", "printing", "foil"),
@@ -34,9 +35,11 @@ def parse_collection_csv(raw_bytes):
     for row_number, source in enumerate(reader, start=2):
         name = _value(source, headers, "name")
         number = _value(source, headers, "number")
-        if number and "#" not in name:
-            name = f"{name} # {number}"
         game = _normalize_game(_value(source, headers, "game"))
+        set_code = _value(source, headers, "set")
+        if number and "#" not in name:
+            identifier = f"{set_code}/{number}" if game == "MTG" and set_code else number
+            name = f"{name} # {identifier}"
         quantity = _positive_int(_value(source, headers, "quantity"), 1)
         finish = _normalize_finish(_value(source, headers, "finish"))
         condition = (_value(source, headers, "condition") or "NM").upper()

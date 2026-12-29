@@ -200,7 +200,10 @@ class TrackerStore:
 
         new_id = card_identity(row["game"], replacement)
         source_changed = entry.name != card_line or entry.finish != finish
-        if not source_changed:
+        if not source_changed or (
+            row["game"] == "MTG" and entry.finish == finish
+            and _is_mtg_set_confirmation(entry.name, card_line)
+        ):
             self._move_card_history(row["game"], entry.raw_line, replacement)
         state = self._read_json(self.state_path, {})
         for card in state.get("cards", []):
@@ -1305,3 +1308,12 @@ def _name_from_key(card_key):
 
 def _utc_now():
     return datetime.now(timezone.utc).isoformat(timespec="microseconds")
+
+
+def _is_mtg_set_confirmation(old_name, new_name):
+    """Keep history when adding a set to an existing collector-number line."""
+    import re
+    old = re.fullmatch(r"(.*?)\s*#\s*([^\s/]+)", old_name)
+    new = re.fullmatch(r"(.*?)\s*#\s*([A-Za-z0-9]+)/([^\s/]+)", new_name)
+    return bool(old and new and old.group(1).strip().casefold() == new.group(1).strip().casefold()
+                and old.group(2).casefold().lstrip("0") == new.group(3).casefold().lstrip("0"))

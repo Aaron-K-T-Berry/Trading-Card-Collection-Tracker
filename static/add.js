@@ -74,7 +74,7 @@ function renderResults(cards) {
       ${card.image ? `<img src="${window.tcgEscapeAttr(card.image)}" alt="">` : `<span class="image-placeholder">${card.game === "CMC" ? "Comic" : "Card"}</span>`}
       <span>
         <h3>${escapeHtml(card.name)}</h3>
-        <p>${escapeHtml(card.set || "Set unknown")}</p>
+        <p>${escapeHtml(card.set || "Set unknown")}${card.game === "MTG" && card.card_line ? ` · ${escapeHtml(card.card_line.split("#").pop().trim())}` : ""}</p>
       </span>
       <span>
         <strong>${window.tcgMoney(card.price, card.currency || "USD")}</strong>

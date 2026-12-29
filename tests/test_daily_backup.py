@@ -45,6 +45,7 @@ class DailyBackupTests(unittest.TestCase):
             patch.object(main, "COLLECTION_FILE", str(self.collection_path)),
             patch.object(main, "LAST_RUN_PRICES", str(self.data_dir / "last_run_prices.json")),
             patch.object(main, "LAST_RUN_DATA", str(self.data_dir / "last_run_data.json")),
+            patch.object(main, "daily_rates", return_value=({"rates": {"USD": 0.7, "EUR": 0.6}}, False)),
             patch.object(main, "process_file", side_effect=stop_after_backup_check),
         ):
             with self.assertRaises(RuntimeError):
