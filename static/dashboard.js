@@ -289,7 +289,7 @@ function renderCardDetail(card) {
       ${slab
         ? `<div><span>Graded value / ${comic ? "comic" : "card"}</span><strong>${card.graded_basis ? window.tcgMoney(card.unit_value) : "Not found"}</strong><small>${card.graded_basis ? [marketValue ? card.graded_note : "", gradePremium(card)].filter(Boolean).map(window.tcgEscape).join(" · ") : "Using the ungraded price for now"}</small></div>`
         : `<div><span>Condition estimate</span><strong>${window.tcgMoney(card.unit_value, card.currency)}</strong><small>${Math.round(Number(card.condition_multiplier || 1) * 100)}% of market</small></div>`}
-      <div><span>Cost basis</span><strong>${card.buy_price == null ? "N/A" : window.tcgMoney(Number(card.buy_price) * Number(card.quantity || 1), card.currency)}</strong></div>
+      <div><span>Cost basis</span><strong>${card.buy_price == null ? "N/A" : window.tcgMoney(Number(card.buy_price) * Number(card.quantity || 1), "AUD")}</strong></div>
       <div><span>Unrealized P/L</span><strong class="${card.profit_loss == null ? "" : card.profit_loss >= 0 ? "positive" : "negative"}">${window.tcgMoney(card.profit_loss, card.currency)}</strong></div>
     </section>
     <section class="card-history-section">

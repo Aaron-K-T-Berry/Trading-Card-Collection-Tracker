@@ -21,7 +21,7 @@ window.tcgMoney = function tcgMoney(value, currency = "AUD") {
   const number = value == null ? NaN : Number(value);
   if (!Number.isFinite(number)) return "N/A";
   try {
-    return new Intl.NumberFormat("en-AU", { style: "currency", currency, currencyDisplay: "narrowSymbol" }).format(number);
+    return new Intl.NumberFormat("en-AU", { style: "currency", currency, currencyDisplay: "symbol" }).format(number);
   } catch (_) {
     return `${currency} ${number.toFixed(2)}`;
   }
