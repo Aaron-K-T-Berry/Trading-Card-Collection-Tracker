@@ -701,7 +701,7 @@ class TrackerStore:
         transaction.setdefault("created_at", _utc_now())
         rows = self._read_json(self.transactions_path, [])
         rows.append(transaction)
-        self._write_json(self.transactions_path, rows[-1000:])
+        self._write_json(self.transactions_path, rows)
         return transaction
 
     def list_notifications(self, limit=100):

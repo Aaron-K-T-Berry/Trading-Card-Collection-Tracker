@@ -38,6 +38,17 @@ class CollectionManagementTests(unittest.TestCase):
         self.assertIn("2x Lightning Bolt #150", self.store.card_file("MTG").read_text())
         self.assertEqual(self.store.list_transactions()[0]["type"], "sale")
 
+    def test_transactions_are_retained_beyond_one_thousand(self):
+        original = [{"transaction_id": str(index), "type": "sale"} for index in range(1000)]
+        self.store._write_json(self.store.transactions_path, original)
+
+        added = self.store.add_transaction({"type": "sale"})
+
+        transactions = self.store.list_transactions(limit=0)
+        self.assertEqual(len(transactions), 1001)
+        self.assertEqual(transactions[0]["transaction_id"], added["transaction_id"])
+        self.assertIn("0", {row["transaction_id"] for row in transactions})
+
     def test_wishlist_crud_and_alert_setting(self):
         added = self.store.add_wishlist("PKM", "Pikachu # base-25", "<=", 20, False)
         item = self.store.read_wishlist(limit=0)[0]
