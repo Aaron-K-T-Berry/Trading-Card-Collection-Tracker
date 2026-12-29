@@ -250,16 +250,9 @@ class TrackerStore:
                     }
                 )
                 if source_changed:
-                    card.update(
-                        {
-                            "price": None,
-                            "grade_prices": None,
-                            "graded_market": None,
-                            "graded_uri": "",
-                            "graded_note": "",
-                            "stale": True,
-                        }
-                    )
+                    # Another card or finish: nothing looked up for the old one applies.
+                    card.clear()
+                    card.update(entry_to_card(parse_collection_line(replacement, row["game"])))
                 apply_valuation(card)
                 break
         self.save_state(state if state else self.load_state())
@@ -474,6 +467,12 @@ class TrackerStore:
             row = matching[0]
             lines = self._read_file_lines(row["path"])
             replacement = line_for(original, row["entry"].quantity + quantity)
+            # Only the quantity changes, so this is the same card and keeps its data.
+            state = self.load_state()
+            old_id = card_identity(row["game"], row["entry"].raw_line)
+            card = next(card for card in state["cards"] if card["card_id"] == old_id)
+            card.update(entry_fields(parse_collection_line(replacement, row["game"])))
+            self.save_state(state)
             if row["path"].name == LEGACY_COLLECTION_FILE and row["game"] != "MTG":
                 replacement = f"[{row['game']}] {replacement}"
             lines[row["index"]] = replacement
@@ -1065,13 +1064,10 @@ class TrackerStore:
             if card.get("source_line")
         }
         cards = []
-        for index, entry in enumerate(entries):
+        for entry in entries:
             identity = card_identity(entry.game, entry.raw_line)
+            # Match on the line itself, never its position: a new or edited line may be another card.
             card = by_id.get(identity) or by_source.get((entry.game, entry.raw_line))
-            if not card and index < len(previous_cards):
-                candidate = previous_cards[index]
-                if candidate.get("game") == entry.game:
-                    card = candidate
             if card:
                 card = dict(card)
                 card.update(entry_fields(entry))

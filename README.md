@@ -113,6 +113,8 @@ Select any tracked card to open its detail drawer. From there you can:
 - Archive a card without recording a sale or permanently delete it.
 - Open **Got It Graded?** to seal a card in a slab, including one copy out of a stack. **Crack it out** reverses it.
 
+A new card, or one whose name/ID or finish changes, has no price until it is refreshed. The same applies to any line you change by hand in a collection file, including its quantity, condition or purchase price.
+
 Pokemon slabs are priced automatically for their exact company and grade from [PriceCharting](https://www.pricecharting.com), when you seal them and on every refresh. Comic slabs are priced from PriceCharting too; see **Comic Books** above. Grades below 10 use PriceCharting's all-company price for that grade. Enter your own value to override the lookup; **See recent sold prices** opens matching sold listings. Magic and Yu-Gi-Oh! slabs, and cards or grades PriceCharting does not list, need your own value; until then they use the ungraded market price and are marked **Ungraded price**.
 
 PriceCharting's terms allow personal use of its prices with a visible link. Do not expose them through a public deployment without its permission.
